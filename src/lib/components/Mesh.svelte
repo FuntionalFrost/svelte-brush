@@ -1,6 +1,12 @@
 <script module lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { GeometryKind, ShaderSource, USSGPointerEvent, Vec3 } from '../core/types.js';
+	import type {
+		GeometryKind,
+		PhysicsBodyProps,
+		ShaderSource,
+		USSGPointerEvent,
+		Vec3
+	} from '../core/types.js';
 
 	export interface MeshProps {
 		geometry?: GeometryKind;
@@ -18,6 +24,7 @@
 		shader?: ShaderSource;
 		autoRotate?: boolean;
 		rotationSpeed?: number;
+		physics?: PhysicsBodyProps;
 		onclick?: (event: USSGPointerEvent) => void;
 		onpointerover?: (event: USSGPointerEvent) => void;
 		onpointerout?: (event: USSGPointerEvent) => void;
@@ -45,6 +52,7 @@
 		shader,
 		autoRotate = true,
 		rotationSpeed = 0.65,
+		physics,
 		onclick,
 		onpointerover,
 		onpointerout,
@@ -58,8 +66,8 @@
 			name,
 			props: {
 				geometry,
-				position,
-				rotation,
+				position: [...position] as Vec3,
+				rotation: [...rotation] as Vec3,
 				scale,
 				color,
 				wireframe,
@@ -71,6 +79,7 @@
 				shader,
 				autoRotate,
 				rotationSpeed,
+				physics,
 				onclick,
 				onpointerover,
 				onpointerout,

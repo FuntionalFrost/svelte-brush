@@ -1,5 +1,6 @@
 import { createContext, untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
+import { PhysicsWorld } from './physics.svelte.js';
 import { ResourceRegistry } from './registry.svelte.js';
 import { FrameScheduler, type TickCallback } from './scheduler.svelte.js';
 import type {
@@ -37,6 +38,7 @@ export interface RegisterNodeInput {
 export class StageController {
 	readonly registry = new ResourceRegistry();
 	readonly scheduler = new FrameScheduler();
+	readonly physics = new PhysicsWorld();
 	readonly nodes = new SvelteMap<string, SceneNodeDescriptor>();
 	readonly layerAdapters = new SvelteMap<
 		string,
@@ -70,7 +72,10 @@ export class StageController {
 		backend: 'webgpu',
 		sharedGpuDevice: false,
 		offscreenPaused: false,
-		pointerBlockedBy2D: false
+		pointerBlockedBy2D: false,
+		rigidBodiesCount: 0,
+		physicsCollisions: 0,
+		submergedBodies: 0
 	});
 
 	adapter: RenderAdapter;
@@ -213,7 +218,10 @@ export class StageController {
 		this.nodes.set(id, descriptor);
 
 		const currentSelected = untrack(() => this.selectedNodeId);
-		if (!currentSelected && (input.type === 'mesh' || input.type === 'sprite')) {
+		if (
+			!currentSelected &&
+			(input.type === 'mesh' || input.type === 'rigidbody' || input.type === 'sprite')
+		) {
 			this.selectedNodeId = id;
 		}
 
@@ -224,7 +232,31 @@ export class StageController {
 		const existing = this.nodes.get(id);
 		if (!existing) return;
 
-		const nextProps: SceneNodeProps = { ...existing.props, ...patch };
+		const isDynamicPhysics =
+			(existing.type === 'rigidbody' || Boolean(existing.props.physics?.enabled)) &&
+			(existing.props.physics?.bodyType ?? 'dynamic') === 'dynamic';
+
+		let nextProps: SceneNodeProps;
+		if (isDynamicPhysics && patch.physics && existing.props.physics) {
+			// Preserve live solver-integrated position, rotation, velocity, and buoyancy state
+			// when reactive component config props (restitution, buoyancy, tether, etc.) update.
+			nextProps = {
+				...existing.props,
+				...patch,
+				position: existing.props.position ?? patch.position,
+				rotation: existing.props.rotation ?? patch.rotation,
+				physics: {
+					...existing.props.physics,
+					...patch.physics,
+					velocity: existing.props.physics.velocity ?? patch.physics.velocity,
+					angularVelocity: existing.props.physics.angularVelocity ?? patch.physics.angularVelocity,
+					submergedFraction: existing.props.physics.submergedFraction
+				}
+			};
+		} else {
+			nextProps = { ...existing.props, ...patch };
+		}
+
 		const updated: SceneNodeDescriptor = { ...existing, props: nextProps };
 		this.nodes.set(id, updated);
 
@@ -255,7 +287,7 @@ export class StageController {
 		const currentSelected = untrack(() => this.selectedNodeId);
 		if (currentSelected === id) {
 			const nextMesh = Array.from(this.nodes.values()).find(
-				(n) => n.type === 'mesh' || n.type === 'sprite'
+				(n) => n.type === 'mesh' || n.type === 'rigidbody' || n.type === 'sprite'
 			);
 			this.selectedNodeId = nextMesh?.id ?? null;
 		}
@@ -308,6 +340,13 @@ export function useStage(): StageController {
 		throw new Error('useStage() must be called inside a <Stage> component.');
 	}
 	return stage;
+}
+
+/**
+ * Access the reactive Runes-Driven PhysicsWorld (`restitution`, `fluidDensity`, `recentCollisions`, `applyImpulseAll`).
+ */
+export function usePhysics(): PhysicsWorld {
+	return useStage().physics;
 }
 
 /**

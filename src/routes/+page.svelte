@@ -10,6 +10,7 @@
 		Icon,
 		Progress,
 		Select,
+		Slider,
 		Steps,
 		Switch,
 		Tabs,
@@ -38,14 +39,17 @@
 		pixiAdapter,
 		PLASMA_WAVE_SHADER,
 		resolveShaderForBackend,
+		RigidBody,
 		Sprite,
 		Stage,
 		threeAdapter,
 		type BackendPreference,
+		type CollisionEvent,
 		type ComputeMode,
 		type EngineId,
 		type GeometryKind,
 		type RenderAdapter,
+		type StageController,
 		type USSGPointerEvent,
 		type Vec3
 	} from '#lib';
@@ -62,21 +66,31 @@
 	let computeMode = $state<ComputeMode>('galaxy');
 	let activeShaderKey = $state<'hologram' | 'plasma' | 'fresnel'>('hologram');
 	let spinBoost = $state(false);
+	let physicsEnabled = $state(true);
+	let fluidEnabled = $state(true);
+	let tetherEnabled = $state(true);
+	let restitution = $state(0.82);
+	let buoyancyScale = $state(1.25);
+	let fluidLevel = $state(-0.35);
+	let stageRef = $state<StageController | null>(null);
+	let collisionLog = $state<CollisionEvent[]>([]);
 
 	interface SatelliteNode {
 		id: string;
 		name: string;
 		geometry: GeometryKind;
 		position: Vec3;
+		velocity: Vec3;
 		color: string;
 	}
 
 	let satellites = $state<SatelliteNode[]>([
 		{
 			id: 'sat-1',
-			name: 'Prism Cube',
+			name: 'Drop RigidBody #1',
 			geometry: 'box',
-			position: [1.95, 0.25, -0.5],
+			position: [1.85, 1.45, -0.35],
+			velocity: [-0.8, 0.3, 0.25],
 			color: '#38bdf8'
 		}
 	]);
@@ -140,17 +154,22 @@
 			...satellites,
 			{
 				id: `sat-${Date.now()}-${idx}`,
-				name: `Satellite #${idx}`,
+				name: `RigidBody #${idx}`,
 				geometry: geometryCycle[idx % geometryCycle.length],
 				position: [
-					Number((Math.cos(angle) * 2.1).toFixed(2)),
-					Number((Math.sin(idx * 0.9) * 0.85 + 0.25).toFixed(2)),
-					Number((Math.sin(angle) * 1.4).toFixed(2))
+					Number((Math.cos(angle) * 1.35).toFixed(2)),
+					2.05,
+					Number((Math.sin(angle) * 1.1).toFixed(2))
+				],
+				velocity: [
+					Number((Math.cos(angle) * 0.9).toFixed(2)),
+					0.4,
+					Number((Math.sin(angle) * 0.9).toFixed(2))
 				],
 				color: colorCycle[idx % colorCycle.length]
 			}
 		];
-		toast.info('Allocated GPU node', `Mounted Satellite #${idx} into ResourceRegistry`);
+		toast.info('Dropped RigidBody', `Mounted RigidBody #${idx} into PhysicsWorld`);
 	}
 
 	function unmountLastSatellite() {
@@ -158,6 +177,16 @@
 		const removed = satellites[satellites.length - 1];
 		satellites = satellites.slice(0, -1);
 		toast.success('Zero-Leak Teardown', `Disposed ${removed.name} geometries & materials`);
+	}
+
+	function handleRigidBodyCollide(evt: CollisionEvent) {
+		collisionLog = [evt, ...collisionLog].slice(0, 6);
+	}
+
+	function impulseAllRigidBodies() {
+		if (!stageRef) return;
+		stageRef.physics.applyImpulseAll(stageRef.nodes.values());
+		toast.info('RigidBody Impulse', 'Applied elastic upward & radial impulse to dynamic bodies');
 	}
 
 	function handleStageNodeClick(evt: USSGPointerEvent) {
@@ -441,7 +470,7 @@ ${closeScriptTag}
 					<div class="flex items-center gap-1.5">
 						<Button size="xs" variant="soft" color="primary" onclick={spawnSatellite}>
 							<Icon name="plus" size="xs" class="mr-1" />
-							Spawn Mesh
+							Drop RigidBody
 						</Button>
 						<Button
 							size="xs"
@@ -458,6 +487,92 @@ ${closeScriptTag}
 			</div>
 		</Card>
 
+		<!-- RigidBody Physics, Elasticity & Buoyancy Controls -->
+		<Card variant="outline" padding="sm" class="mb-4">
+			<div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+				<div class="flex flex-wrap items-center gap-4">
+					<div class="flex items-center gap-2">
+						<Switch bind:checked={physicsEnabled} aria-label="Toggle RigidBody Physics" />
+						<span class="text-xs font-medium text-neutral-700 dark:text-neutral-200"
+							>RigidBody Physics</span
+						>
+					</div>
+					<div class="flex items-center gap-2">
+						<Switch bind:checked={fluidEnabled} aria-label="Toggle Buoyancy Wave Tank" />
+						<span class="text-xs font-medium text-neutral-700 dark:text-neutral-200"
+							>Buoyancy Wave Tank</span
+						>
+					</div>
+					<div class="flex items-center gap-2">
+						<Switch bind:checked={tetherEnabled} aria-label="Toggle Elastic 3D Tether" />
+						<span class="text-xs font-medium text-neutral-700 dark:text-neutral-200"
+							>Elastic 3D Tether</span
+						>
+					</div>
+				</div>
+
+				<div class="flex flex-wrap items-center gap-4">
+					<div class="flex items-center gap-2">
+						<span class="text-xs whitespace-nowrap text-neutral-500 dark:text-neutral-400">
+							Elasticity
+							<span class="font-mono text-neutral-800 dark:text-neutral-200"
+								>{restitution.toFixed(2)}</span
+							>
+						</span>
+						<div class="w-20">
+							<Slider
+								min={0.1}
+								max={0.98}
+								step={0.02}
+								aria-label="Restitution Elasticity"
+								bind:value={restitution}
+							/>
+						</div>
+					</div>
+
+					<div class="flex items-center gap-2">
+						<span class="text-xs whitespace-nowrap text-neutral-500 dark:text-neutral-400">
+							Buoyancy
+							<span class="font-mono text-neutral-800 dark:text-neutral-200"
+								>{buoyancyScale.toFixed(2)}</span
+							>
+						</span>
+						<div class="w-20">
+							<Slider
+								min={0}
+								max={2.4}
+								step={0.05}
+								aria-label="Buoyancy Density Scale"
+								bind:value={buoyancyScale}
+							/>
+						</div>
+					</div>
+
+					<div class="flex items-center gap-2">
+						<span class="text-xs whitespace-nowrap text-neutral-500 dark:text-neutral-400">
+							Fluid Level
+							<span class="font-mono text-neutral-800 dark:text-neutral-200"
+								>{fluidLevel.toFixed(2)}</span
+							>
+						</span>
+						<div class="w-20">
+							<Slider
+								min={-1.0}
+								max={0.3}
+								step={0.05}
+								aria-label="Fluid Wave Tank Level"
+								bind:value={fluidLevel}
+							/>
+						</div>
+					</div>
+
+					<Button size="xs" variant="soft" color="success" onclick={impulseAllRigidBodies}>
+						Impulse / Bounce All
+					</Button>
+				</div>
+			</div>
+		</Card>
+
 		<!-- Live Multi-Engine Stage -->
 		<Stage
 			adapter={currentAdapter}
@@ -465,6 +580,14 @@ ${closeScriptTag}
 			{forceFallback}
 			sharedDevice={true}
 			height={540}
+			physics={{
+				enabled: physicsEnabled,
+				restitution,
+				fluidEnabled,
+				fluidLevel,
+				fluidDensity: Number((buoyancyScale * 1.4).toFixed(2))
+			}}
+			onready={(stage) => (stageRef = stage)}
 			onnodeclick={handleStageNodeClick}
 		>
 			{#snippet fallback({ reason })}
@@ -514,18 +637,77 @@ ${closeScriptTag}
 					autoRotate={true}
 					rotationSpeed={0.9}
 				/>
-				{#each satellites as sat (sat.id)}
-					<Mesh
-						name={sat.name}
-						geometry={sat.geometry}
-						position={sat.position}
-						scale={0.68}
-						color={sat.color}
-						autoRotate={true}
-						rotationSpeed={0.95}
-					/>
-				{/each}
 			</Group>
+
+			<!-- RigidBody Elasticity, Buoyancy & Collision Bodies -->
+			<RigidBody
+				name="Elastic Sphere"
+				bodyType="dynamic"
+				collider="sphere"
+				geometry="sphere"
+				position={[-1.45, 2.05, 0.45]}
+				velocity={[1.15, 0.35, -0.35]}
+				scale={0.62}
+				{restitution}
+				buoyancy={0.95 * buoyancyScale}
+				color="#38bdf8"
+				oncollide={handleRigidBodyCollide}
+			/>
+			<RigidBody
+				name="Buoyant Crate"
+				bodyType="dynamic"
+				collider="box"
+				geometry="box"
+				position={[0.55, 1.35, 0.95]}
+				velocity={[-0.75, -0.2, -0.45]}
+				scale={0.72}
+				{restitution}
+				buoyancy={1.55 * buoyancyScale}
+				color="#10b981"
+				oncollide={handleRigidBodyCollide}
+			/>
+			<RigidBody
+				name="Tethered Hull"
+				bodyType="dynamic"
+				collider="hull"
+				geometry="icosahedron"
+				position={[1.55, 1.15, -0.85]}
+				velocity={[0.9, 0.15, 0.8]}
+				scale={0.68}
+				{restitution}
+				buoyancy={1.15 * buoyancyScale}
+				tetherTarget={[0.85, 2.0, -0.85]}
+				tetherStiffness={tetherEnabled ? 18 : 0}
+				color="#f59e0b"
+				oncollide={handleRigidBodyCollide}
+			/>
+			<RigidBody
+				name="Fixed Bumper Anvil"
+				bodyType="fixed"
+				collider="cylinder"
+				geometry="cylinder"
+				position={[0, -0.85, 0.25]}
+				scale={[0.95, 0.42, 0.95]}
+				restitution={Math.min(0.98, restitution + 0.08)}
+				buoyancy={0}
+				color="#64748b"
+				oncollide={handleRigidBodyCollide}
+			/>
+			{#each satellites as sat (sat.id)}
+				<RigidBody
+					name={sat.name}
+					bodyType="dynamic"
+					collider="sphere"
+					geometry={sat.geometry}
+					position={sat.position}
+					velocity={sat.velocity}
+					scale={0.64}
+					{restitution}
+					buoyancy={1.15 * buoyancyScale}
+					color={sat.color}
+					oncollide={handleRigidBodyCollide}
+				/>
+			{/each}
 
 			{#if showHudLayer}
 				<Layer adapter={pixiAdapter} mode="2d-hud" blockPointerEvents={true} name="Pixi v8 2D HUD">
@@ -553,10 +735,10 @@ ${closeScriptTag}
 			<Inspector bind:open={inspectorOpen} />
 		</Stage>
 
-		<!-- Live Pointer Raycasting & Environment Strip -->
-		<div class="mt-4 grid gap-4 md:grid-cols-2">
+		<!-- Live Pointer Raycasting, RigidBody Telemetry & Environment Strip -->
+		<div class="mt-4 grid gap-4 lg:grid-cols-3">
 			<Card variant="subtle" padding="sm">
-				<div class="mb-2 flex items-center justify-between">
+				<div class="mb-2 flex items-center justify-between gap-2">
 					<span class="text-xs font-semibold tracking-wider text-neutral-500 uppercase">
 						Unified Pointer & 2D Occlusion Log
 					</span>
@@ -571,16 +753,57 @@ ${closeScriptTag}
 					<div class="space-y-1.5">
 						{#each pointerEvents as evt, i (`${evt.nodeId}-${i}`)}
 							<div
-								class="flex items-center justify-between rounded-lg border border-neutral-200/70 bg-white/70 px-2.5 py-1.5 text-xs dark:border-neutral-800 dark:bg-neutral-900/70"
+								class="flex items-center justify-between gap-2 rounded-lg border border-neutral-200/70 bg-white/70 px-2.5 py-1.5 text-xs dark:border-neutral-800 dark:bg-neutral-900/70"
 							>
-								<span class="font-medium">
+								<span class="truncate font-medium">
 									[{evt.layer.toUpperCase()}] {evt.nodeName}
 								</span>
-								<div class="flex items-center gap-1.5">
+								<div class="flex shrink-0 items-center gap-1.5">
 									{#if evt.blocked3D}
 										<Badge size="xs" color="warning" variant="soft">Blocked 3D Behind</Badge>
 									{/if}
 									<Badge size="xs" color="neutral" variant="outline">{evt.engine}</Badge>
+								</div>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</Card>
+
+			<Card variant="subtle" padding="sm">
+				<div class="mb-2 flex items-center justify-between gap-2">
+					<span class="text-xs font-semibold tracking-wider text-neutral-500 uppercase">
+						RigidBody Collisions & Buoyancy
+					</span>
+					<div class="flex shrink-0 items-center gap-1.5">
+						<Badge size="xs" variant="soft" color="warning">
+							{stageRef?.physics.collisionCount ?? 0} hits
+						</Badge>
+						<Badge size="xs" variant="soft" color="info">
+							{stageRef?.physics.submergedCount ?? 0} buoyant
+						</Badge>
+					</div>
+				</div>
+				{#if collisionLog.length === 0}
+					<p class="text-xs text-neutral-500 dark:text-neutral-400">
+						Waiting for elastic rigid-body impacts, tether rebounds, or submerged wave tank motion.
+					</p>
+				{:else}
+					<div class="space-y-1.5">
+						{#each collisionLog as hit (hit.id)}
+							<div
+								class="flex items-center justify-between gap-2 rounded-lg border border-neutral-200/70 bg-white/70 px-2.5 py-1.5 text-xs dark:border-neutral-800 dark:bg-neutral-900/70"
+							>
+								<span class="truncate font-medium">
+									{hit.bodyAName} ↔ {hit.bodyBName}
+								</span>
+								<div class="flex shrink-0 items-center gap-1.5 font-mono">
+									<Badge size="xs" color="success" variant="soft">
+										v={hit.impactSpeed.toFixed(2)}
+									</Badge>
+									<Badge size="xs" color="neutral" variant="outline">
+										e={hit.restitution.toFixed(2)}
+									</Badge>
 								</div>
 							</div>
 						{/each}

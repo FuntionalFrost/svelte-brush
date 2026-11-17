@@ -29,6 +29,12 @@ export interface OrbitState {
 	distance: number;
 }
 
+export interface FluidOverlayState {
+	enabled: boolean;
+	fluidLevel: number;
+	fluidWaveAmplitude: number;
+}
+
 export interface CanvasRenderContextState {
 	canvas: HTMLCanvasElement;
 	ctx: CanvasRenderingContext2D | null;
@@ -40,6 +46,7 @@ export interface CanvasRenderContextState {
 	selectedNodeId: string | null;
 	backend: ResolvedBackend;
 	engineId: EngineId;
+	fluidOverlay?: FluidOverlayState;
 }
 
 const GEOMETRY_CACHE = new Map<GeometryKind, GeometryData>();
@@ -562,7 +569,12 @@ export function renderUnifiedScene(
 		const projectedFaces: ProjectedFace[] = [];
 
 		for (const n of allNodes) {
-			if (n.type !== 'mesh' && !(n.type === 'proxy' && n.engine !== 'pixi')) continue;
+			if (
+				n.type !== 'mesh' &&
+				n.type !== 'rigidbody' &&
+				!(n.type === 'proxy' && n.engine !== 'pixi')
+			)
+				continue;
 			const transform = resolveWorldTransform(n, nodeMap, elapsed);
 			if (!transform.visible) continue;
 
@@ -665,6 +677,103 @@ export function renderUnifiedScene(
 			ctx.lineWidth = face.wireframe ? 1.4 : 0.85;
 			ctx.stroke();
 			ctx.restore();
+		}
+
+		// Render translucent animated 3D fluid buoyancy surface & rigidbody tethers/splashes
+		if (state.fluidOverlay?.enabled) {
+			const fLevel = state.fluidOverlay.fluidLevel;
+			const fAmp = state.fluidOverlay.fluidWaveAmplitude;
+			const gridSteps = 8;
+			const span = 2.65;
+
+			const wavePoint = (gx: number, gz: number): Vec3 => {
+				const wx = -span + (gx / gridSteps) * span * 2;
+				const wz = -span + (gz / gridSteps) * span * 2;
+				const wy =
+					fLevel + Math.sin(wx * 1.5 + elapsed * 2.2) * Math.cos(wz * 1.5 + elapsed * 1.7) * fAmp;
+				return [wx, wy, wz];
+			};
+
+			// Translucent water surface tiles
+			ctx.save();
+			for (let ix = 0; ix < gridSteps; ix++) {
+				for (let iz = 0; iz < gridSteps; iz++) {
+					const p0 = projectToScreen(wavePoint(ix, iz), orbit, width, height, cameraFov);
+					const p1 = projectToScreen(wavePoint(ix + 1, iz), orbit, width, height, cameraFov);
+					const p2 = projectToScreen(wavePoint(ix + 1, iz + 1), orbit, width, height, cameraFov);
+					const p3 = projectToScreen(wavePoint(ix, iz + 1), orbit, width, height, cameraFov);
+					if (!p0 || !p1 || !p2 || !p3) continue;
+
+					ctx.beginPath();
+					ctx.moveTo(p0.x, p0.y);
+					ctx.lineTo(p1.x, p1.y);
+					ctx.lineTo(p2.x, p2.y);
+					ctx.lineTo(p3.x, p3.y);
+					ctx.closePath();
+					ctx.fillStyle = 'rgba(14, 165, 233, 0.14)';
+					ctx.fill();
+					ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+					ctx.lineWidth = 0.75;
+					ctx.stroke();
+				}
+			}
+			ctx.restore();
+			drawCalls += 1;
+		}
+
+		// Elastic tether springs & submerged waterline rings
+		for (const n of allNodes) {
+			if ((n.type !== 'rigidbody' && !n.props.physics?.enabled) || n.props.visible === false)
+				continue;
+			const pos = n.props.position;
+			if (!pos) continue;
+
+			if ((n.props.physics?.tetherStiffness ?? 0) > 0 && n.props.physics?.tetherTarget) {
+				const anchor = projectToScreen(
+					n.props.physics.tetherTarget,
+					orbit,
+					width,
+					height,
+					cameraFov
+				);
+				const bodyPt = projectToScreen(pos, orbit, width, height, cameraFov);
+				if (anchor && bodyPt) {
+					ctx.save();
+					ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+					ctx.lineWidth = 1.6;
+					ctx.setLineDash([4, 3]);
+					ctx.beginPath();
+					ctx.moveTo(anchor.x, anchor.y);
+					ctx.lineTo(bodyPt.x, bodyPt.y);
+					ctx.stroke();
+					ctx.setLineDash([]);
+					ctx.fillStyle = '#facc15';
+					ctx.beginPath();
+					ctx.arc(anchor.x, anchor.y, 4, 0, Math.PI * 2);
+					ctx.fill();
+					ctx.restore();
+				}
+			}
+
+			if (state.fluidOverlay?.enabled && (n.props.physics?.submergedFraction ?? 0) > 0) {
+				const waterY =
+					state.fluidOverlay.fluidLevel +
+					Math.sin(pos[0] * 1.5 + elapsed * 2.2) *
+						Math.cos(pos[2] * 1.5 + elapsed * 1.7) *
+						state.fluidOverlay.fluidWaveAmplitude;
+				const ringPt = projectToScreen([pos[0], waterY, pos[2]], orbit, width, height, cameraFov);
+				if (ringPt) {
+					ctx.save();
+					ctx.strokeStyle = 'rgba(103, 232, 249, 0.75)';
+					ctx.lineWidth = 1.5;
+					const rx = Math.max(12, 160 / ringPt.depth);
+					const ry = rx * 0.42;
+					ctx.beginPath();
+					ctx.ellipse(ringPt.x, ringPt.y, rx, ry, 0, 0, Math.PI * 2);
+					ctx.stroke();
+					ctx.restore();
+				}
+			}
 		}
 	}
 
@@ -802,7 +911,8 @@ export function raycast3DMeshes(
 	let closest: RaycastHit | null = null;
 
 	for (const n of list) {
-		if (n.type !== 'mesh' && !(n.type === 'proxy' && n.engine !== 'pixi')) continue;
+		if (n.type !== 'mesh' && n.type !== 'rigidbody' && !(n.type === 'proxy' && n.engine !== 'pixi'))
+			continue;
 		const transform = resolveWorldTransform(n, nodeMap, elapsed);
 		if (!transform.visible) continue;
 

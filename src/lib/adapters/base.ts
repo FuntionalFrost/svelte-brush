@@ -2,7 +2,8 @@ import {
 	raycast2DSprites,
 	raycast3DMeshes,
 	renderUnifiedScene,
-	type CanvasRenderContextState
+	type CanvasRenderContextState,
+	type FluidOverlayState
 } from '../core/renderer-engine.js';
 import type {
 	AdapterRootHandle,
@@ -42,6 +43,7 @@ export function syncRootInteractiveState(
 		hoveredNodeId?: string | null;
 		selectedNodeId?: string | null;
 		orbit?: Partial<CanvasRenderContextState['orbit']>;
+		fluidOverlay?: FluidOverlayState;
 	}
 ): void {
 	const state = ROOT_CONTEXT_MAP.get(root);
@@ -50,6 +52,9 @@ export function syncRootInteractiveState(
 	if (patch.selectedNodeId !== undefined) state.selectedNodeId = patch.selectedNodeId;
 	if (patch.orbit) {
 		state.orbit = { ...state.orbit, ...patch.orbit };
+	}
+	if (patch.fluidOverlay !== undefined) {
+		state.fluidOverlay = patch.fluidOverlay;
 	}
 }
 

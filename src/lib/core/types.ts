@@ -13,6 +13,53 @@ export type GeometryKind = 'box' | 'sphere' | 'torus' | 'cylinder' | 'icosahedro
 export type LightKind = 'ambient' | 'directional' | 'point' | 'hemispheric';
 export type CameraKind = 'perspective' | 'orthographic' | 'orbit';
 export type ComputeMode = 'boids' | 'vortex' | 'galaxy' | 'wave';
+export type RigidBodyType = 'dynamic' | 'kinematic' | 'fixed';
+export type ColliderKind = 'sphere' | 'box' | 'cylinder' | 'hull';
+
+export interface CollisionEvent {
+	id: string;
+	bodyAId: string;
+	bodyAName: string;
+	bodyBId: string;
+	bodyBName: string;
+	point: Vec3;
+	normal: Vec3;
+	impactSpeed: number;
+	restitution: number;
+	timestamp: number;
+}
+
+export interface PhysicsWorldConfig {
+	enabled: boolean;
+	gravity: Vec3;
+	restitution: number;
+	fluidEnabled: boolean;
+	fluidLevel: number;
+	fluidDensity: number;
+	fluidWaveAmplitude: number;
+	fluidDrag: number;
+	floorY: number;
+}
+
+export interface PhysicsBodyProps {
+	enabled?: boolean;
+	bodyType?: RigidBodyType;
+	collider?: ColliderKind;
+	mass?: number;
+	velocity?: Vec3;
+	angularVelocity?: Vec3;
+	restitution?: number;
+	friction?: number;
+	linearDamping?: number;
+	angularDamping?: number;
+	buoyancy?: number;
+	radius?: number;
+	tetherTarget?: Vec3;
+	tetherStiffness?: number;
+	tetherDamping?: number;
+	submergedFraction?: number;
+	oncollide?: (event: CollisionEvent) => void;
+}
 
 export interface ShaderSource {
 	name?: string;
@@ -37,7 +84,7 @@ export interface USSGPointerEvent {
 }
 
 export type SceneNodeKind =
-	'group' | 'mesh' | 'light' | 'camera' | 'sprite' | 'layer' | 'compute' | 'proxy';
+	'group' | 'mesh' | 'rigidbody' | 'light' | 'camera' | 'sprite' | 'layer' | 'compute' | 'proxy';
 
 export interface SceneNodeProps {
 	// Spatial & visibility
@@ -91,6 +138,9 @@ export interface SceneNodeProps {
 	proxyArgs?: Record<string, unknown>;
 	injectedScene?: boolean;
 
+	// RigidBody Physics, Elasticity & Buoyancy
+	physics?: PhysicsBodyProps;
+
 	// Unified Pointer Events
 	onclick?: (event: USSGPointerEvent) => void;
 	onpointerover?: (event: USSGPointerEvent) => void;
@@ -126,6 +176,9 @@ export interface FrameTelemetry {
 	sharedGpuDevice: boolean;
 	offscreenPaused: boolean;
 	pointerBlockedBy2D: boolean;
+	rigidBodiesCount: number;
+	physicsCollisions: number;
+	submergedBodies: number;
 }
 
 export interface AdapterRootHandle {

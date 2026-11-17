@@ -17,6 +17,8 @@ export { default as Light } from './components/Light.svelte';
 export type { LightProps } from './components/Light.svelte';
 export { default as Mesh } from './components/Mesh.svelte';
 export type { MeshProps } from './components/Mesh.svelte';
+export { default as RigidBody } from './components/RigidBody.svelte';
+export type { RigidBodyProps } from './components/RigidBody.svelte';
 export { default as Sprite } from './components/Sprite.svelte';
 export type { SpriteProps } from './components/Sprite.svelte';
 export { default as Compute } from './components/Compute.svelte';

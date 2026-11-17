@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import type {
 		BackendPreference,
+		PhysicsWorldConfig,
 		RenderAdapter,
 		ResolvedBackend,
 		USSGPointerEvent
@@ -13,6 +14,7 @@
 		forceFallback?: boolean;
 		sharedDevice?: boolean;
 		interactiveOrbit?: boolean;
+		physics?: Partial<PhysicsWorldConfig>;
 		background?: string;
 		height?: number;
 		class?: string;
@@ -21,6 +23,7 @@
 		children?: Snippet;
 		onnodeclick?: (event: USSGPointerEvent) => void;
 		onpointerblock?: (event: USSGPointerEvent) => void;
+		onready?: (stage: StageController) => void;
 	}
 </script>
 
@@ -40,6 +43,7 @@
 		forceFallback = false,
 		sharedDevice = true,
 		interactiveOrbit = true,
+		physics,
 		background = '#090d16',
 		height = 520,
 		class: className = '',
@@ -47,12 +51,20 @@
 		hud,
 		children,
 		onnodeclick,
-		onpointerblock
+		onpointerblock,
+		onready
 	}: StageProps = $props();
 
 	const controller = new StageController(untrack(() => adapter));
 	setStageContext(controller);
 	setParentNodeContext({ getParentId: () => null });
+	untrack(() => onready?.(controller));
+
+	$effect(() => {
+		if (!physics) return;
+		const cfg = { ...physics };
+		untrack(() => controller.physics.configure(cfg));
+	});
 
 	let containerEl = $state<HTMLDivElement | null>(null);
 	let canvasEl = $state<HTMLCanvasElement | null>(null);
@@ -166,15 +178,21 @@
 			const instFps = 1 / dt;
 			smoothedFps = smoothedFps * 0.9 + instFps * 0.1;
 
+			const allNodes = Array.from(controller.nodes.values());
+			controller.physics.step(allNodes, dt, elapsed);
 			controller.scheduler.step(dt, elapsed);
 
 			syncRootInteractiveState(root, {
 				hoveredNodeId: controller.hoveredNodeId,
 				selectedNodeId: controller.selectedNodeId,
-				orbit: orbitState
+				orbit: orbitState,
+				fluidOverlay: {
+					enabled: controller.physics.enabled && controller.physics.fluidEnabled,
+					fluidLevel: controller.physics.fluidLevel,
+					fluidWaveAmplitude: controller.physics.fluidWaveAmplitude
+				}
 			});
 
-			const allNodes = Array.from(controller.nodes.values());
 			const pass1 = controller.adapter.renderPass(root, allNodes, dt, elapsed, {
 				clear: true,
 				passIndex: 0
@@ -218,7 +236,10 @@
 					backend: controller.backend,
 					sharedGpuDevice: Boolean(controller.sharedGpuDevice),
 					offscreenPaused: controller.offscreenPaused,
-					pointerBlockedBy2D: controller.telemetry.pointerBlockedBy2D
+					pointerBlockedBy2D: controller.telemetry.pointerBlockedBy2D,
+					rigidBodiesCount: controller.physics.rigidBodiesCount,
+					physicsCollisions: controller.physics.collisionCount,
+					submergedBodies: controller.physics.submergedCount
 				};
 			}
 

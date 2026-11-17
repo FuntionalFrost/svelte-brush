@@ -152,7 +152,7 @@
 					</Button>
 				</div>
 
-				{#if selectedNode.type === 'mesh' || selectedNode.type === 'proxy' || selectedNode.type === 'group'}
+				{#if selectedNode.type === 'mesh' || selectedNode.type === 'rigidbody' || selectedNode.type === 'proxy' || selectedNode.type === 'group'}
 					<div class="space-y-1.5">
 						<div>
 							<div class="mb-0.5 flex justify-between text-[11px] text-neutral-300">
@@ -289,8 +289,20 @@
 			{/if}
 		</div>
 
-		<!-- HMR Test Action -->
-		<div class="border-t border-white/10 p-2.5">
+		<!-- HMR & Physics Test Actions -->
+		<div class="space-y-1.5 border-t border-white/10 p-2.5">
+			{#if stage.physics.rigidBodiesCount > 0}
+				<Button
+					size="xs"
+					variant="soft"
+					color="success"
+					class="w-full justify-center"
+					onclick={() => stage.physics.applyImpulseAll(stage.nodes.values())}
+				>
+					<Icon name="bolt" size="xs" class="mr-1.5" />
+					Impulse RigidBodies ({stage.physics.collisionCount} hits)
+				</Button>
+			{/if}
 			<Button
 				size="xs"
 				variant="soft"
