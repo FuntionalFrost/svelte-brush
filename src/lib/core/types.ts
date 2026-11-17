@@ -1,0 +1,188 @@
+/**
+ * Core type contracts for Universal Svelte Scene Graph (USSG / svelte-brush).
+ */
+
+export type BackendPreference = 'auto' | 'webgpu' | 'webgl2';
+export type ResolvedBackend = 'webgpu' | 'webgl2';
+export type EngineId = 'babylon' | 'pixi' | 'three';
+
+export type Vec2 = [number, number];
+export type Vec3 = [number, number, number];
+
+export type GeometryKind = 'box' | 'sphere' | 'torus' | 'cylinder' | 'icosahedron' | 'plane';
+export type LightKind = 'ambient' | 'directional' | 'point' | 'hemispheric';
+export type CameraKind = 'perspective' | 'orthographic' | 'orbit';
+export type ComputeMode = 'boids' | 'vortex' | 'galaxy' | 'wave';
+
+export interface ShaderSource {
+	name?: string;
+	wgsl: string;
+	glsl: string;
+	tsl?: string;
+	uniforms?: Record<string, number | Vec2 | Vec3 | number[]>;
+}
+
+export interface USSGPointerEvent {
+	nodeId: string;
+	nodeName: string;
+	engine: EngineId;
+	layer: '2d' | '3d';
+	point: Vec3;
+	normal: Vec3;
+	distance: number;
+	screenX: number;
+	screenY: number;
+	blocked3D: boolean;
+	stopPropagation: () => void;
+}
+
+export type SceneNodeKind =
+	'group' | 'mesh' | 'light' | 'camera' | 'sprite' | 'layer' | 'compute' | 'proxy';
+
+export interface SceneNodeProps {
+	// Spatial & visibility
+	position?: Vec3;
+	rotation?: Vec3;
+	scale?: Vec3 | number;
+	visible?: boolean;
+	opacity?: number;
+
+	// 3D Geometry & Material
+	geometry?: GeometryKind;
+	color?: string;
+	wireframe?: boolean;
+	metalness?: number;
+	roughness?: number;
+	emissive?: string;
+	shader?: ShaderSource;
+	autoRotate?: boolean;
+	rotationSpeed?: number;
+
+	// Lighting
+	lightType?: LightKind;
+	intensity?: number;
+	direction?: Vec3;
+
+	// Camera
+	cameraType?: CameraKind;
+	fov?: number;
+	target?: Vec3;
+	near?: number;
+	far?: number;
+
+	// 2D Sprite / HUD Layer
+	size?: Vec2;
+	text?: string;
+	subtext?: string;
+	badge?: string;
+	blocksRaycast?: boolean;
+	cornerRadius?: number;
+	mode?: '2d-hud' | '3d-overlay';
+	blockPointerEvents?: boolean;
+
+	// WebGPU Compute
+	workgroups?: number;
+	particles?: number;
+	computeMode?: ComputeMode;
+	wgsl?: string;
+	speed?: number;
+
+	// Layer 1 Proxy metadata
+	proxyArgs?: Record<string, unknown>;
+	injectedScene?: boolean;
+
+	// Unified Pointer Events
+	onclick?: (event: USSGPointerEvent) => void;
+	onpointerover?: (event: USSGPointerEvent) => void;
+	onpointerout?: (event: USSGPointerEvent) => void;
+	ondrag?: (event: USSGPointerEvent) => void;
+}
+
+export interface SceneNodeDescriptor {
+	id: string;
+	type: SceneNodeKind;
+	name: string;
+	engine: EngineId;
+	proxyClass?: string;
+	parentId: string | null;
+	props: SceneNodeProps;
+	resourceCount: number;
+	createdAt: number;
+	nativeHandle?: unknown;
+}
+
+export interface FrameTelemetry {
+	fps: number;
+	frameTimeMs: number;
+	drawCalls: number;
+	triangles: number;
+	nodesCount: number;
+	sprites2DCount: number;
+	computeParticles: number;
+	computeWorkgroups: number;
+	activeResources: number;
+	hmrDisposals: number;
+	backend: ResolvedBackend;
+	sharedGpuDevice: boolean;
+	offscreenPaused: boolean;
+	pointerBlockedBy2D: boolean;
+}
+
+export interface AdapterRootHandle {
+	engineId: EngineId;
+	backend: ResolvedBackend;
+	canvas: HTMLCanvasElement;
+	sharedGpuDevice: unknown;
+	nativeEngine?: unknown;
+	nativeScene?: unknown;
+}
+
+export interface RenderPassStats {
+	drawCalls: number;
+	triangles: number;
+	sprites2D: number;
+	computeWorkgroups: number;
+	computeParticles: number;
+}
+
+export interface RaycastHit {
+	node: SceneNodeDescriptor;
+	point: Vec3;
+	normal: Vec3;
+	distance: number;
+	layer: '2d' | '3d';
+}
+
+export interface RenderAdapter {
+	readonly id: EngineId;
+	readonly label: string;
+	readonly version: string;
+	readonly dimension: '2d' | '3d' | 'hybrid';
+	readonly initSnippet: string;
+	createRoot(
+		canvas: HTMLCanvasElement,
+		options: { backend: BackendPreference; sharedGpuDevice?: unknown }
+	): Promise<AdapterRootHandle>;
+	createNode(root: AdapterRootHandle, descriptor: SceneNodeDescriptor): unknown;
+	appendChild(root: AdapterRootHandle, parentId: string | null, childId: string): void;
+	removeChild(root: AdapterRootHandle, parentId: string | null, childId: string): void;
+	updateProp(root: AdapterRootHandle, node: SceneNodeDescriptor, key: string, value: unknown): void;
+	disposeNode(root: AdapterRootHandle, node: SceneNodeDescriptor): number;
+	renderPass(
+		root: AdapterRootHandle,
+		nodes: Iterable<SceneNodeDescriptor>,
+		dt: number,
+		elapsed: number,
+		options: { clear: boolean; passIndex: number }
+	): RenderPassStats;
+	raycast(
+		root: AdapterRootHandle,
+		nodes: Iterable<SceneNodeDescriptor>,
+		normX: number,
+		normY: number,
+		width: number,
+		height: number
+	): RaycastHit | null;
+	resize(root: AdapterRootHandle, width: number, height: number, dpr: number): void;
+	destroyRoot(root: AdapterRootHandle): void;
+}

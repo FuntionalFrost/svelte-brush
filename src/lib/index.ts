@@ -1,0 +1,30 @@
+// Core USSG Engine, Context, Runes & Shaders
+export * from './core/index.js';
+
+// Layer 1 Adapters & Dynamic Proxies (+ Threlte Migration Codemod)
+export * from './adapters/index.js';
+
+// Layer 2 Unified Semantic Svelte 5 Primitives & Universal Inspector
+export { default as Stage } from './components/Stage.svelte';
+export type { StageProps } from './components/Stage.svelte';
+export { default as Group } from './components/Group.svelte';
+export type { GroupProps } from './components/Group.svelte';
+export { default as Layer } from './components/Layer.svelte';
+export type { LayerProps } from './components/Layer.svelte';
+export { default as Camera } from './components/Camera.svelte';
+export type { CameraProps } from './components/Camera.svelte';
+export { default as Light } from './components/Light.svelte';
+export type { LightProps } from './components/Light.svelte';
+export { default as Mesh } from './components/Mesh.svelte';
+export type { MeshProps } from './components/Mesh.svelte';
+export { default as Sprite } from './components/Sprite.svelte';
+export type { SpriteProps } from './components/Sprite.svelte';
+export { default as Compute } from './components/Compute.svelte';
+export type { ComputeProps } from './components/Compute.svelte';
+export { default as Inspector } from './components/Inspector.svelte';
+export type { InspectorProps } from './components/Inspector.svelte';
+export { default as ProxyNode } from './components/ProxyNode.svelte';
+export type { ProxyNodeProps } from './components/ProxyNode.svelte';
+
+// SvelteKit-Native Asset Pipeline, SSR Serialization & Capability Detection
+export * from './kit/index.svelte.js';

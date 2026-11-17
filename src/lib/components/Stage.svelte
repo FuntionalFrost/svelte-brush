@@ -1,0 +1,484 @@
+<script module lang="ts">
+	import type { Snippet } from 'svelte';
+	import type {
+		BackendPreference,
+		RenderAdapter,
+		ResolvedBackend,
+		USSGPointerEvent
+	} from '../core/types.js';
+
+	export interface StageProps {
+		adapter: RenderAdapter;
+		backend?: BackendPreference;
+		forceFallback?: boolean;
+		sharedDevice?: boolean;
+		interactiveOrbit?: boolean;
+		background?: string;
+		height?: number;
+		class?: string;
+		fallback?: Snippet<[{ reason: string; backend: ResolvedBackend }]>;
+		hud?: Snippet;
+		children?: Snippet;
+		onnodeclick?: (event: USSGPointerEvent) => void;
+		onpointerblock?: (event: USSGPointerEvent) => void;
+	}
+</script>
+
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import { getRootCanvasState, syncRootInteractiveState } from '../adapters/base.js';
+	import {
+		setParentNodeContext,
+		setStageContext,
+		StageController
+	} from '../core/context.svelte.js';
+	import type { RaycastHit } from '../core/types.js';
+
+	let {
+		adapter,
+		backend = 'auto',
+		forceFallback = false,
+		sharedDevice = true,
+		interactiveOrbit = true,
+		background = '#090d16',
+		height = 520,
+		class: className = '',
+		fallback,
+		hud,
+		children,
+		onnodeclick,
+		onpointerblock
+	}: StageProps = $props();
+
+	const controller = new StageController(untrack(() => adapter));
+	setStageContext(controller);
+	setParentNodeContext({ getParentId: () => null });
+
+	let containerEl = $state<HTMLDivElement | null>(null);
+	let canvasEl = $state<HTMLCanvasElement | null>(null);
+
+	let orbitState = { yaw: 0.55, pitch: 0.34, distance: 6.4 };
+	let dragState: {
+		active: boolean;
+		moved: boolean;
+		startX: number;
+		startY: number;
+		startYaw: number;
+		startPitch: number;
+	} | null = null;
+
+	// Initialize adapter asynchronously whenever canvas, adapter, or backend preference changes
+	// while keeping the underlying <canvas> element alive across HMR and adapter swaps.
+	$effect(() => {
+		const canvas = canvasEl;
+		if (!canvas) return;
+		const activeAdapter = adapter;
+		const activeBackend = backend;
+		const activeFallback = forceFallback;
+		const activeShared = sharedDevice;
+
+		void untrack(() =>
+			controller.init(canvas, activeAdapter, {
+				backend: activeBackend,
+				forceFallback: activeFallback,
+				sharedDevice: activeShared
+			})
+		);
+
+		return () => {
+			controller.destroy();
+		};
+	});
+
+	// ResizeObserver for crisp HiDPI rendering
+	$effect(() => {
+		const container = containerEl;
+		if (!container || typeof ResizeObserver === 'undefined') return;
+
+		const ro = new ResizeObserver((entries) => {
+			const entry = entries[0];
+			if (!entry || !controller.rootHandle) return;
+			const dpr = Math.min(2, window.devicePixelRatio || 1);
+			const w = Math.max(280, Math.round(entry.contentRect.width));
+			const h = Math.max(220, Math.round(entry.contentRect.height));
+			controller.adapter.resize(controller.rootHandle, w, h, dpr);
+			for (const layer of controller.layerAdapters.values()) {
+				layer.adapter.resize(layer.root, w, h, dpr);
+			}
+		});
+
+		ro.observe(container);
+		return () => ro.disconnect();
+	});
+
+	// Modern Web Guidance: Pause offscreen rendering via content-visibility + IntersectionObserver fallback
+	$effect(() => {
+		const target = containerEl;
+		if (!target) return;
+
+		const hasContentVisibility =
+			typeof document !== 'undefined' && 'contentVisibility' in document.documentElement.style;
+
+		const onAutoStateChange = (event: Event) => {
+			const cvEvent = event as Event & { skipped?: boolean };
+			controller.offscreenPaused = Boolean(cvEvent.skipped);
+		};
+
+		target.addEventListener('contentvisibilityautostatechange', onAutoStateChange);
+
+		let observer: IntersectionObserver | null = null;
+		if (!hasContentVisibility && typeof IntersectionObserver !== 'undefined') {
+			observer = new IntersectionObserver(
+				(entries) => {
+					const entry = entries[0];
+					if (entry) {
+						controller.offscreenPaused = !entry.isIntersecting;
+					}
+				},
+				{ rootMargin: '200px' }
+			);
+			observer.observe(target);
+		}
+
+		return () => {
+			target.removeEventListener('contentvisibilityautostatechange', onAutoStateChange);
+			observer?.disconnect();
+		};
+	});
+
+	// High-frequency requestAnimationFrame loop (pauses automatically when offscreen)
+	$effect(() => {
+		if (!controller.sceneReady || controller.offscreenPaused) return;
+		const root = controller.rootHandle;
+		if (!root) return;
+
+		let rafId = 0;
+		let lastTime = performance.now();
+		const startTime = lastTime;
+		let telemetrySyncTime = lastTime;
+		let smoothedFps = 60;
+
+		const frame = (now: number) => {
+			const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+			const elapsed = (now - startTime) / 1000;
+			lastTime = now;
+
+			const instFps = 1 / dt;
+			smoothedFps = smoothedFps * 0.9 + instFps * 0.1;
+
+			controller.scheduler.step(dt, elapsed);
+
+			syncRootInteractiveState(root, {
+				hoveredNodeId: controller.hoveredNodeId,
+				selectedNodeId: controller.selectedNodeId,
+				orbit: orbitState
+			});
+
+			const allNodes = Array.from(controller.nodes.values());
+			const pass1 = controller.adapter.renderPass(root, allNodes, dt, elapsed, {
+				clear: true,
+				passIndex: 0
+			});
+
+			let totalDraws = pass1.drawCalls;
+			let totalTris = pass1.triangles;
+			let totalSprites2D = pass1.sprites2D;
+			const totalWorkgroups = pass1.computeWorkgroups;
+			const totalParticles = pass1.computeParticles;
+
+			for (const layer of controller.layerAdapters.values()) {
+				syncRootInteractiveState(layer.root, {
+					hoveredNodeId: controller.hoveredNodeId,
+					selectedNodeId: controller.selectedNodeId,
+					orbit: orbitState
+				});
+				const pass2 = layer.adapter.renderPass(layer.root, allNodes, dt, elapsed, {
+					clear: false,
+					passIndex: 1
+				});
+				totalDraws += pass2.drawCalls;
+				totalTris += pass2.triangles;
+				totalSprites2D += pass2.sprites2D;
+			}
+
+			// Throttle reactive telemetry updates to ~10Hz to avoid unnecessary DOM churn
+			if (now - telemetrySyncTime >= 100) {
+				telemetrySyncTime = now;
+				controller.telemetry = {
+					fps: Math.round(smoothedFps),
+					frameTimeMs: Number((dt * 1000).toFixed(1)),
+					drawCalls: totalDraws,
+					triangles: totalTris,
+					nodesCount: allNodes.length,
+					sprites2DCount: totalSprites2D,
+					computeParticles: totalParticles,
+					computeWorkgroups: totalWorkgroups,
+					activeResources: controller.registry.activeCount,
+					hmrDisposals: controller.registry.disposedCount,
+					backend: controller.backend,
+					sharedGpuDevice: Boolean(controller.sharedGpuDevice),
+					offscreenPaused: controller.offscreenPaused,
+					pointerBlockedBy2D: controller.telemetry.pointerBlockedBy2D
+				};
+			}
+
+			rafId = requestAnimationFrame(frame);
+		};
+
+		rafId = requestAnimationFrame(frame);
+		return () => cancelAnimationFrame(rafId);
+	});
+
+	function getCanvasLocalCoords(event: PointerEvent) {
+		if (!canvasEl || !controller.rootHandle) return null;
+		const rect = canvasEl.getBoundingClientRect();
+		const width = Math.max(1, rect.width);
+		const heightPx = Math.max(1, rect.height);
+		const x = event.clientX - rect.left;
+		const y = event.clientY - rect.top;
+		const normX = (x / width) * 2 - 1;
+		const normY = -(y / heightPx) * 2 + 1;
+		const state = getRootCanvasState(controller.rootHandle);
+		return {
+			x,
+			y,
+			normX,
+			normY,
+			width: state?.width ?? width,
+			height: state?.height ?? heightPx
+		};
+	}
+
+	function performHitTest(
+		normX: number,
+		normY: number,
+		width: number,
+		heightPx: number
+	): {
+		hit: RaycastHit | null;
+		blocked3D: boolean;
+	} {
+		const root = controller.rootHandle;
+		if (!root) return { hit: null, blocked3D: false };
+		const allNodes = Array.from(controller.nodes.values());
+
+		// Check Pass-2 2D HUD layers first so UI overlays block 3D raycasts behind them
+		for (const layer of controller.layerAdapters.values()) {
+			const hit2D = layer.adapter.raycast(layer.root, allNodes, normX, normY, width, heightPx);
+			if (hit2D && hit2D.layer === '2d') {
+				const underlying3D = controller.adapter.raycast(
+					root,
+					allNodes,
+					normX,
+					normY,
+					width,
+					heightPx
+				);
+				return { hit: hit2D, blocked3D: Boolean(underlying3D) };
+			}
+		}
+
+		const hitPrimary = controller.adapter.raycast(root, allNodes, normX, normY, width, heightPx);
+		if (hitPrimary && hitPrimary.layer === '2d') {
+			return { hit: hitPrimary, blocked3D: false };
+		}
+		return { hit: hitPrimary, blocked3D: false };
+	}
+
+	function handlePointerDown(event: PointerEvent) {
+		if (!interactiveOrbit || !canvasEl) return;
+		dragState = {
+			active: true,
+			moved: false,
+			startX: event.clientX,
+			startY: event.clientY,
+			startYaw: orbitState.yaw,
+			startPitch: orbitState.pitch
+		};
+		canvasEl.setPointerCapture?.(event.pointerId);
+	}
+
+	function handlePointerMove(event: PointerEvent) {
+		if (dragState?.active) {
+			const dx = event.clientX - dragState.startX;
+			const dy = event.clientY - dragState.startY;
+			if (Math.hypot(dx, dy) > 3) {
+				dragState.moved = true;
+			}
+			orbitState.yaw = dragState.startYaw - dx * 0.008;
+			orbitState.pitch = Math.max(-1.15, Math.min(1.25, dragState.startPitch + dy * 0.007));
+			return;
+		}
+
+		const coords = getCanvasLocalCoords(event);
+		if (!coords) return;
+		const { hit } = performHitTest(coords.normX, coords.normY, coords.width, coords.height);
+		const prevHover = controller.hoveredNodeId;
+		const nextHover = hit?.node.id ?? null;
+
+		if (prevHover !== nextHover) {
+			if (prevHover) {
+				const prevNode = controller.nodes.get(prevHover);
+				prevNode?.props.onpointerout?.({
+					nodeId: prevNode.id,
+					nodeName: prevNode.name,
+					engine: prevNode.engine,
+					layer: prevNode.type === 'sprite' ? '2d' : '3d',
+					point: [0, 0, 0],
+					normal: [0, 0, 1],
+					distance: 0,
+					screenX: coords.x,
+					screenY: coords.y,
+					blocked3D: false,
+					stopPropagation: () => undefined
+				});
+			}
+			controller.hoveredNodeId = nextHover;
+			if (hit) {
+				hit.node.props.onpointerover?.({
+					nodeId: hit.node.id,
+					nodeName: hit.node.name,
+					engine: hit.node.engine,
+					layer: hit.layer,
+					point: hit.point,
+					normal: hit.normal,
+					distance: hit.distance,
+					screenX: coords.x,
+					screenY: coords.y,
+					blocked3D: false,
+					stopPropagation: () => undefined
+				});
+			}
+		}
+	}
+
+	function handlePointerUp(event: PointerEvent) {
+		const wasMoved = dragState?.moved ?? false;
+		dragState = null;
+		if (canvasEl?.hasPointerCapture?.(event.pointerId)) {
+			canvasEl.releasePointerCapture(event.pointerId);
+		}
+		if (wasMoved) return;
+
+		const coords = getCanvasLocalCoords(event);
+		if (!coords) return;
+
+		const { hit, blocked3D } = performHitTest(
+			coords.normX,
+			coords.normY,
+			coords.width,
+			coords.height
+		);
+		if (!hit) return;
+
+		controller.selectedNodeId = hit.node.id;
+
+		let stopped = false;
+		const pointerEvt: USSGPointerEvent = {
+			nodeId: hit.node.id,
+			nodeName: hit.node.name,
+			engine: hit.node.engine,
+			layer: hit.layer,
+			point: hit.point,
+			normal: hit.normal,
+			distance: hit.distance,
+			screenX: Math.round(coords.x),
+			screenY: Math.round(coords.y),
+			blocked3D,
+			stopPropagation: () => {
+				stopped = true;
+			}
+		};
+
+		controller.recordPointerEvent(pointerEvt);
+		hit.node.props.onclick?.(pointerEvt);
+		if (blocked3D) {
+			onpointerblock?.(pointerEvt);
+		}
+		if (!stopped) {
+			onnodeclick?.(pointerEvt);
+		}
+	}
+
+	function handleWheel(event: WheelEvent) {
+		// Only capture zoom when holding Ctrl/Meta so normal page scroll is never hijacked
+		if (!event.ctrlKey && !event.metaKey) return;
+		event.preventDefault();
+		orbitState.distance = Math.max(3.2, Math.min(12.5, orbitState.distance + event.deltaY * 0.005));
+	}
+</script>
+
+<div
+	bind:this={containerEl}
+	class="relative w-full overflow-hidden rounded-2xl border border-neutral-200/80 shadow-lg dark:border-neutral-800 {className}"
+	style="height: {height}px; content-visibility: auto; contain-intrinsic-size: auto none auto {height}px; background: {background};"
+>
+	<canvas
+		bind:this={canvasEl}
+		class="block h-full w-full touch-pan-y select-none {controller.hoveredNodeId
+			? 'cursor-pointer'
+			: 'cursor-grab active:cursor-grabbing'}"
+		aria-label="Universal Svelte Scene Graph interactive canvas"
+		onpointerdown={handlePointerDown}
+		onpointermove={handlePointerMove}
+		onpointerup={handlePointerUp}
+		onpointerleave={() => {
+			controller.hoveredNodeId = null;
+			dragState = null;
+		}}
+		onwheel={handleWheel}
+	></canvas>
+
+	<!-- Top-left runtime status pill -->
+	<div
+		class="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5 text-[11px] font-medium"
+	>
+		<span
+			class="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-neutral-950/75 px-2.5 py-1 text-neutral-100 backdrop-blur-md"
+		>
+			<span
+				class="h-2 w-2 rounded-full {controller.status === 'ready'
+					? 'bg-emerald-400'
+					: controller.status === 'fallback'
+						? 'bg-amber-400'
+						: 'animate-pulse bg-sky-400'}"
+			></span>
+			<span>{adapter.label}</span>
+			<span class="text-neutral-400">·</span>
+			<span
+				class="font-mono uppercase {controller.backend === 'webgpu'
+					? 'text-primary-400'
+					: 'text-amber-300'}"
+			>
+				{controller.backend}
+			</span>
+		</span>
+
+		{#if controller.offscreenPaused}
+			<span
+				class="rounded-full border border-amber-400/30 bg-amber-950/80 px-2.5 py-1 text-amber-200 backdrop-blur-md"
+			>
+				Paused (Offscreen)
+			</span>
+		{/if}
+	</div>
+
+	{#if controller.status === 'fallback' && fallback}
+		<div class="pointer-events-auto absolute bottom-3 left-3 z-20 max-w-md">
+			{@render fallback({
+				reason: controller.fallbackReason ?? 'WebGL2 fallback active',
+				backend: controller.backend
+			})}
+		</div>
+	{/if}
+
+	{#if hud}
+		<div class="pointer-events-none absolute inset-0 z-10">
+			{@render hud()}
+		</div>
+	{/if}
+
+	{#if children}
+		{@render children()}
+	{/if}
+</div>

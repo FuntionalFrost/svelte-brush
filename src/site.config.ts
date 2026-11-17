@@ -1,0 +1,55 @@
+import { defineSiteConfig } from 'yaxa-svelte';
+
+export const siteConfig = defineSiteConfig({
+	name: 'svelte-brush',
+	title: 'svelte-brush (USSG) — Universal Svelte Scene Graph',
+	description:
+		'WebGPU-first, renderer-agnostic declarative 2D + 3D graphics engine for Svelte 5 & SvelteKit 3 across Babylon.js 9.0+, PixiJS v8.23+, and Three.js.',
+	url: 'https://svelte-brush.dev',
+	version: '0.1.0',
+	defaultLocale: 'en',
+	project: {
+		license: 'MIT',
+		type: 'open-source',
+		pricingModel: 'open-source',
+		repositoryUrl: 'https://github.com/FuntionalFrost/svelte-brush',
+		isAccessibleForFree: true,
+		badge: 'USSG · Svelte 5 + WebGPU'
+	},
+	legal: {
+		links: {
+			privacy: '',
+			terms: '',
+			impressum: ''
+		}
+	},
+	theme: {
+		primaryColor: '#ff3e00',
+		neutralColor: 'zinc',
+		defaultMode: 'dark'
+	},
+	seo: {
+		titleTemplate: '%s · svelte-brush (USSG)',
+		keywords: [
+			'svelte 5',
+			'sveltekit 3',
+			'webgpu',
+			'babylonjs',
+			'pixijs',
+			'threejs',
+			'scene graph',
+			'threlte alternative'
+		]
+	},
+	nav: [
+		{ label: 'Live Studio', href: '#studio' },
+		{ label: 'Architecture', href: '#architecture' },
+		{ label: 'WebGPU', href: '#webgpu' },
+		{ label: 'Threlte Codemod', href: '#codemod' },
+		{ label: 'Roadmap', href: '#roadmap' }
+	],
+	socials: {
+		github: 'https://github.com/FuntionalFrost/svelte-brush',
+		npm: 'https://www.npmjs.com/package/svelte-brush'
+	}
+});

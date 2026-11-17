@@ -1,0 +1,8 @@
+@import 'tailwindcss';
+@import 'yaxa-svelte/theme.css';
+
+@layer base {
+	html {
+		scroll-behavior: smooth;
+	}
+}
