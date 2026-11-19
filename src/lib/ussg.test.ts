@@ -1,0 +1,518 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import {
+	createBabylonAdapter,
+	injectBabylonScene,
+	type BabylonRuntimeNamespace
+} from './adapters/babylon.js';
+import {
+	createPixiAdapter,
+	createPixiDualShader,
+	type PixiRuntimeNamespace
+} from './adapters/pixi.js';
+import {
+	createThreeAdapter,
+	createThreeTslBinding,
+	migrateThrelteCode,
+	type ThreeRuntimeNamespace
+} from './adapters/three.js';
+import { isHardwareGpuDevice, WebGPUComputeRunner } from './core/compute-gpu.js';
+import { PhysicsWorld } from './core/physics.svelte.js';
+import { ResourceRegistry } from './core/registry.svelte.js';
+import { FrameScheduler } from './core/scheduler.svelte.js';
+import { HOLOGRAM_SHADER } from './core/shader.js';
+import type { CollisionEvent, SceneNodeDescriptor } from './core/types.js';
+import {
+	createAssetStore,
+	parseAssetPayload,
+	preloadSceneAssets,
+	serializeSceneForSSR
+} from './kit/index.svelte.js';
+
+function createMockCanvas(): HTMLCanvasElement {
+	return {
+		width: 800,
+		height: 600,
+		clientWidth: 800,
+		clientHeight: 600,
+		getBoundingClientRect: () => ({ width: 800, height: 600 }),
+		getContext: () => null
+	} as unknown as HTMLCanvasElement;
+}
+
+describe('PhysicsWorld', () => {
+	it('simulates gravity, floor elastic restitution, and emits collision events', () => {
+		const world = new PhysicsWorld();
+		world.configure({ fluidEnabled: false, restitution: 0.85, floorY: -1.25 });
+
+		const hits: CollisionEvent[] = [];
+		const ball: SceneNodeDescriptor = {
+			id: 'rb-1',
+			type: 'rigidbody',
+			name: 'Ball',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: Date.now(),
+			props: {
+				geometry: 'sphere',
+				position: [0, -0.45, 0],
+				rotation: [0, 0, 0],
+				scale: 1,
+				physics: {
+					enabled: true,
+					bodyType: 'dynamic',
+					collider: 'sphere',
+					velocity: [0, -5, 0],
+					restitution: 0.9,
+					oncollide: (evt) => hits.push(evt)
+				}
+			}
+		};
+
+		for (let i = 0; i < 6; i++) {
+			world.step([ball], 0.02, i * 0.02);
+		}
+
+		expect(world.rigidBodiesCount).toBe(1);
+		expect(hits.length).toBeGreaterThanOrEqual(1);
+		expect(hits[0].bodyBName).toBe('Stage Floor');
+		expect(ball.props.physics!.velocity![1]).toBeGreaterThan(0);
+	});
+
+	it('applies Archimedes buoyancy and 3D Hookean elastic tether springs', () => {
+		const world = new PhysicsWorld();
+		world.configure({
+			gravity: [0, -9.81, 0],
+			fluidEnabled: true,
+			fluidLevel: 0.5,
+			fluidDensity: 2.2,
+			fluidWaveAmplitude: 0.1
+		});
+
+		const buoy: SceneNodeDescriptor = {
+			id: 'rb-buoy',
+			type: 'rigidbody',
+			name: 'BuoyCrate',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: Date.now(),
+			props: {
+				geometry: 'box',
+				position: [0, -0.5, 0],
+				rotation: [0, 0, 0],
+				scale: 0.7,
+				physics: {
+					enabled: true,
+					bodyType: 'dynamic',
+					buoyancy: 2.0,
+					velocity: [0, 0, 0],
+					tetherTarget: [1.5, 1.5, 0],
+					tetherStiffness: 24
+				}
+			}
+		};
+
+		world.step([buoy], 0.03, 0.25);
+
+		expect(world.submergedCount).toBe(1);
+		expect(buoy.props.physics!.submergedFraction).toBeGreaterThan(0);
+		expect(buoy.props.physics!.velocity![1]).toBeGreaterThan(0);
+		expect(buoy.props.physics!.velocity![0]).toBeGreaterThan(0);
+	});
+
+	it('resolves narrowphase rigid-body impulse collisions and invokes both callbacks', () => {
+		const world = new PhysicsWorld();
+		world.configure({ gravity: [0, 0, 0], fluidEnabled: false, restitution: 0.9 });
+
+		const aHits: CollisionEvent[] = [];
+		const bHits: CollisionEvent[] = [];
+
+		const bodyA: SceneNodeDescriptor = {
+			id: 'a',
+			type: 'rigidbody',
+			name: 'BodyA',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: Date.now(),
+			props: {
+				geometry: 'sphere',
+				position: [-0.45, 0, 0],
+				scale: 1,
+				physics: {
+					enabled: true,
+					bodyType: 'dynamic',
+					velocity: [3.2, 0, 0],
+					oncollide: (e) => aHits.push(e)
+				}
+			}
+		};
+
+		const bodyB: SceneNodeDescriptor = {
+			id: 'b',
+			type: 'rigidbody',
+			name: 'BodyB',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: Date.now(),
+			props: {
+				geometry: 'sphere',
+				position: [0.45, 0, 0],
+				scale: 1,
+				physics: {
+					enabled: true,
+					bodyType: 'dynamic',
+					velocity: [-3.2, 0, 0],
+					oncollide: (e) => bHits.push(e)
+				}
+			}
+		};
+
+		world.step([bodyA, bodyB], 0.016, 0.1);
+
+		expect(aHits.length).toBe(1);
+		expect(bHits.length).toBe(1);
+		expect(bodyA.props.physics!.velocity![0]).toBeLessThan(0);
+		expect(bodyB.props.physics!.velocity![0]).toBeGreaterThan(0);
+	});
+});
+
+describe('ResourceRegistry & FrameScheduler', () => {
+	it('tracks allocations across node kinds including text/asset and disposes deterministically', () => {
+		const reg = new ResourceRegistry();
+		const mCount = reg.allocateForNode('mesh-1', 'mesh', 'babylon');
+		const tCount = reg.allocateForNode('text-1', 'text', 'three');
+		const aCount = reg.allocateForNode('asset-1', 'asset', 'pixi');
+
+		expect(mCount).toBe(4);
+		expect(tCount).toBe(3);
+		expect(aCount).toBe(4);
+		expect(reg.activeCount).toBe(11);
+
+		const cleanupSpy = vi.fn();
+		const freed = reg.disposeForNode('mesh-1', cleanupSpy, 'unmount');
+		expect(freed).toBe(4);
+		expect(cleanupSpy).toHaveBeenCalledOnce();
+		expect(reg.disposedCount).toBe(4);
+		expect(reg.activeCount).toBe(7);
+
+		const reallocated: string[] = [];
+		const hmrRecycled = reg.triggerSimulatedHmrReload((id) => reallocated.push(id));
+		expect(hmrRecycled).toBe(7);
+		expect(reallocated).toEqual(['text-1', 'asset-1']);
+		expect(reg.hmrReloadCount).toBe(1);
+	});
+
+	it('executes FrameScheduler callbacks in priority order and supports unsubscribe', () => {
+		const scheduler = new FrameScheduler();
+		const order: string[] = [];
+
+		const offLate = scheduler.register(() => order.push('hud'), 200);
+		scheduler.register(() => order.push('physics'), -100);
+		scheduler.register(() => order.push('user'), 0);
+
+		scheduler.step(0.016, 1.0);
+		expect(order).toEqual(['physics', 'user', 'hud']);
+
+		order.length = 0;
+		offLate();
+		scheduler.step(0.016, 2.0);
+		expect(order).toEqual(['physics', 'user']);
+		expect(scheduler.taskCount).toBe(2);
+	});
+});
+
+describe('Native Engine Runtimes & Hardware WebGPU Compute', () => {
+	it('wires real Babylon runtime lifecycle & injectBabylonScene()', async () => {
+		const renderSpy = vi.fn();
+		const disposeSpy = vi.fn();
+
+		class MockEngine {
+			async initAsync() {}
+			dispose = disposeSpy;
+		}
+		class MockScene {
+			render = renderSpy;
+			dispose = vi.fn();
+		}
+
+		const createdMeshes: Array<{ name: string; scene: unknown }> = [];
+		const mockBabylon: BabylonRuntimeNamespace = {
+			WebGPUEngine: Object.assign(MockEngine, { IsSupportedAsync: Promise.resolve(true) }),
+			Scene: MockScene,
+			MeshBuilder: {
+				CreateBox(name, _opts, scene) {
+					const handle = {
+						name,
+						position: { x: 0, y: 0, z: 0 },
+						rotation: { x: 0, y: 0, z: 0 },
+						scaling: { x: 1, y: 1, z: 1 },
+						dispose: vi.fn()
+					};
+					createdMeshes.push({ name, scene });
+					return handle;
+				}
+			}
+		};
+
+		const adapter = createBabylonAdapter({ runtime: mockBabylon });
+		const root = await adapter.createRoot(createMockCanvas(), { backend: 'webgpu' });
+		expect(root.nativeScene).toBeInstanceOf(MockScene);
+
+		const desc: SceneNodeDescriptor = {
+			id: 'b-1',
+			type: 'mesh',
+			name: 'BoxNode',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: { geometry: 'box', position: [1, 2, 3] }
+		};
+		desc.nativeHandle = adapter.createNode(root, desc);
+		expect(createdMeshes).toHaveLength(1);
+		expect(createdMeshes[0].scene).toBe(root.nativeScene);
+
+		adapter.renderPass(root, [desc], 0.016, 0.5, { clear: true, passIndex: 0 });
+		expect(renderSpy).toHaveBeenCalledOnce();
+
+		adapter.destroyRoot(root);
+		expect(disposeSpy).toHaveBeenCalledOnce();
+
+		// Direct injectBabylonScene helper test
+		const custom = injectBabylonScene(
+			(n: string, s: unknown) => ({ n, s }),
+			['Sphere'],
+			'SCENE_CTX'
+		);
+		expect(custom).toEqual({ n: 'Sphere', s: 'SCENE_CTX' });
+	});
+
+	it('wires Pixi dual shader compiler and Three.js native scene disposal', async () => {
+		const dual = createPixiDualShader(HOLOGRAM_SHADER);
+		expect(dual.gpu.fragment.entryPoint).toBe('fs_main');
+		expect(dual.gl.fragment).toBe(HOLOGRAM_SHADER.glsl);
+
+		const pixiAddSpy = vi.fn();
+		const mockPixi: PixiRuntimeNamespace = {
+			Application: class {
+				stage = { addChild: pixiAddSpy, removeChild: vi.fn() };
+				async init() {}
+				render = vi.fn();
+				destroy = vi.fn();
+			},
+			Text: class {
+				x = 0;
+				y = 0;
+			}
+		};
+
+		const pixiAdapter = createPixiAdapter({ runtime: mockPixi });
+		const pixiRoot = await pixiAdapter.createRoot(createMockCanvas(), { backend: 'webgpu' });
+		pixiAdapter.createNode(pixiRoot, {
+			id: 'p-text',
+			type: 'text',
+			name: 'HUD Label',
+			engine: 'pixi',
+			parentId: null,
+			resourceCount: 3,
+			createdAt: 0,
+			props: { text: 'USSG HUD', position: [10, 20, 0] }
+		});
+		expect(pixiAddSpy).toHaveBeenCalledOnce();
+		pixiAdapter.destroyRoot(pixiRoot);
+
+		const tsl = createThreeTslBinding(HOLOGRAM_SHADER, 'webgpu');
+		expect(tsl.target).toBe('WGSL');
+
+		const geomDispose = vi.fn();
+		const matDispose = vi.fn();
+		const sceneAdd = vi.fn();
+		const sceneRemove = vi.fn();
+		const mockThree: ThreeRuntimeNamespace = {
+			WebGPURenderer: class {
+				async init() {}
+				render = vi.fn();
+				dispose = vi.fn();
+			},
+			Scene: class {
+				add = sceneAdd;
+				remove = sceneRemove;
+			},
+			BoxGeometry: class {
+				dispose = geomDispose;
+			},
+			MeshStandardMaterial: class {
+				dispose = matDispose;
+			},
+			Mesh: class {
+				position = { set: vi.fn() };
+				rotation = { set: vi.fn() };
+				scale = { set: vi.fn() };
+			}
+		};
+
+		const threeAdapter = createThreeAdapter({ runtime: mockThree });
+		const threeRoot = await threeAdapter.createRoot(createMockCanvas(), { backend: 'webgpu' });
+		const meshDesc: SceneNodeDescriptor = {
+			id: 't-mesh',
+			type: 'mesh',
+			name: 'ThreeCube',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: { geometry: 'box', position: [0, 1, 0], scale: 2 }
+		};
+		meshDesc.nativeHandle = threeAdapter.createNode(threeRoot, meshDesc);
+		expect(sceneAdd).toHaveBeenCalledOnce();
+
+		threeAdapter.disposeNode(threeRoot, meshDesc);
+		expect(sceneRemove).toHaveBeenCalledOnce();
+		expect(geomDispose).toHaveBeenCalledOnce();
+		expect(matDispose).toHaveBeenCalledOnce();
+		threeAdapter.destroyRoot(threeRoot);
+	});
+
+	it('dispatches hardware WebGPU compute pipelines and cleans up GPU buffers', () => {
+		const destroyBuffer = vi.fn();
+		const submit = vi.fn();
+		const dispatchWorkgroups = vi.fn();
+
+		const mockGpuDevice = {
+			createShaderModule: vi.fn(() => ({ label: 'shader' })),
+			createComputePipeline: vi.fn(() => ({ getBindGroupLayout: () => ({}) })),
+			createBuffer: vi.fn(() => ({ destroy: destroyBuffer })),
+			createBindGroup: vi.fn(() => ({})),
+			createCommandEncoder: vi.fn(() => ({
+				beginComputePass: () => ({
+					setPipeline: vi.fn(),
+					setBindGroup: vi.fn(),
+					dispatchWorkgroups,
+					end: vi.fn()
+				}),
+				finish: () => 'cmd-buf'
+			})),
+			queue: {
+				writeBuffer: vi.fn(),
+				submit
+			}
+		};
+
+		expect(isHardwareGpuDevice(mockGpuDevice)).toBe(true);
+		expect(isHardwareGpuDevice({ label: 'mock' })).toBe(false);
+
+		const runner = new WebGPUComputeRunner();
+		const ok = runner.dispatch(
+			mockGpuDevice,
+			'compute-1',
+			'@compute @workgroup_size(64) fn cs_main() {}',
+			8,
+			512,
+			1.2
+		);
+		expect(ok).toBe(true);
+		expect(dispatchWorkgroups).toHaveBeenCalledWith(8);
+		expect(submit).toHaveBeenCalledOnce();
+		expect(runner.dispatchCount).toBe(1);
+
+		runner.destroy();
+		expect(destroyBuffer).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('SvelteKit Streaming Asset Pipeline & Threlte Codemod', () => {
+	it('parses real GLB, HDRI, Spritesheet JSON, and WGSL static assets via fetchFn', async () => {
+		const rootDir = resolve(process.cwd(), 'static');
+		const glbBytes = readFileSync(resolve(rootDir, 'assets/models/core-reactor.glb'));
+		const hdrBytes = readFileSync(resolve(rootDir, 'assets/env/nebula-2k.hdr'));
+		const jsonBytes = readFileSync(resolve(rootDir, 'assets/hud/controls-v8.json'));
+		const wgslBytes = readFileSync(resolve(rootDir, 'assets/shaders/boids-field.wgsl'));
+
+		expect(parseAssetPayload('gltf', glbBytes).valid).toBe(true);
+		expect(parseAssetPayload('gltf', glbBytes).summary).toContain('GLB v2');
+		expect(parseAssetPayload('hdri', hdrBytes).summary).toBe('Radiance HDR (1024x512)');
+		expect(parseAssetPayload('spritesheet', jsonBytes).summary).toBe('Spritesheet (3 frames)');
+		expect(parseAssetPayload('wgsl', wgslBytes).summary).toBe('WGSL (1 entry point)');
+
+		const files: Record<string, Uint8Array> = {
+			'/assets/models/core-reactor.glb': glbBytes,
+			'/assets/env/nebula-2k.hdr': hdrBytes,
+			'/assets/hud/controls-v8.json': jsonBytes,
+			'/assets/shaders/boids-field.wgsl': wgslBytes
+		};
+
+		const mockFetch = (async (url: string | URL | Request) => {
+			const key = typeof url === 'string' ? url : url.toString();
+			const bytes = files[key];
+			return {
+				ok: Boolean(bytes),
+				status: bytes ? 200 : 404,
+				headers: new Headers({ 'content-length': String(bytes?.byteLength ?? 0) }),
+				arrayBuffer: async () =>
+					bytes?.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+			} as Response;
+		}) as unknown as typeof fetch;
+
+		const manifest = [
+			{ key: 'core-icosahedron', url: '/assets/models/core-reactor.glb', kind: 'gltf' as const },
+			{ key: 'studio-hdri', url: '/assets/env/nebula-2k.hdr', kind: 'hdri' as const },
+			{ key: 'pixi-hud-atlas', url: '/assets/hud/controls-v8.json', kind: 'spritesheet' as const },
+			{ key: 'boids-compute', url: '/assets/shaders/boids-field.wgsl', kind: 'wgsl' as const }
+		];
+
+		const bundle = await preloadSceneAssets(manifest, {
+			bundleId: 'test-bundle',
+			fetchFn: mockFetch
+		});
+		expect(bundle.ssrReady).toBe(true);
+		expect(bundle.items.every((item) => item.parsedMeta?.valid)).toBe(true);
+
+		const store = createAssetStore();
+		store.clearRouteCache();
+		await store.streamLoad(manifest, 1, mockFetch);
+		expect(store.ready).toBe(true);
+		expect(store.progress).toBe(100);
+		expect(store.assets[0].parsedMeta?.format).toBe('glTF 2.0 GLB');
+
+		const ssr = serializeSceneForSSR([
+			{ id: 'c1', type: 'camera', name: 'Cam', engine: 'babylon', position: [0, 1, 5] }
+		]);
+		expect(ssr.schema).toBe('ussg/v1');
+		expect(ssr.ssrSafe).toBe(true);
+		expect(ssr.nodeCount).toBe(1);
+	});
+
+	it('transforms legacy Threlte components into USSG Svelte 5 syntax', () => {
+		const legacy = `<script lang="ts">
+  import { Canvas, T, useTask } from '@threlte/core';
+  import { interactivity } from '@threlte/extras';
+  import { onDestroy } from 'svelte';
+  interactivity();
+  useTask(() => {});
+  onDestroy(() => { mesh.dispose(); });
+</script>
+<Canvas>
+  <T.PerspectiveCamera position={[0, 2, 5]} />
+  <T.DirectionalLight intensity={1.2} />
+  <T.Mesh on:click={() => {}}>
+    <T.BoxGeometry />
+    <T.MeshStandardMaterial color="#ff3e00" />
+  </T.Mesh>
+</Canvas>`;
+
+		const res = migrateThrelteCode(legacy);
+		expect(res.code).toContain('<Stage adapter={threeAdapter} backend="auto">');
+		expect(res.code).toContain('<Camera type="orbit"');
+		expect(res.code).toContain('<Light type="directional"');
+		expect(res.code).toContain('<Mesh geometry="box" onclick={() => {}} color="#ff3e00" />');
+		expect(res.code).toContain('useTick(() => {});');
+		expect(res.code).not.toContain('onDestroy');
+		expect(res.stats.eventsUpgraded).toBe(1);
+		expect(res.stats.disposalsEliminated).toBeGreaterThanOrEqual(1);
+	});
+});

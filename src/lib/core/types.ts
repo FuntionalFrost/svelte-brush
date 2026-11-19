@@ -83,8 +83,20 @@ export interface USSGPointerEvent {
 	stopPropagation: () => void;
 }
 
+export type TextAlign = 'left' | 'center' | 'right';
+
 export type SceneNodeKind =
-	'group' | 'mesh' | 'rigidbody' | 'light' | 'camera' | 'sprite' | 'layer' | 'compute' | 'proxy';
+	| 'group'
+	| 'mesh'
+	| 'rigidbody'
+	| 'text'
+	| 'asset'
+	| 'light'
+	| 'camera'
+	| 'sprite'
+	| 'layer'
+	| 'compute'
+	| 'proxy';
 
 export interface SceneNodeProps {
 	// Spatial & visibility
@@ -137,6 +149,17 @@ export interface SceneNodeProps {
 	// Layer 1 Proxy metadata
 	proxyArgs?: Record<string, unknown>;
 	injectedScene?: boolean;
+
+	// 3D / 2D Text Primitive
+	fontSize?: number;
+	align?: TextAlign;
+	billboard?: boolean;
+
+	// Preloaded Asset Primitive
+	assetKey?: string;
+	assetUrl?: string;
+	assetKind?: 'gltf' | 'hdri' | 'spritesheet' | 'texture' | 'wgsl';
+	assetFormat?: string;
 
 	// RigidBody Physics, Elasticity & Buoyancy
 	physics?: PhysicsBodyProps;

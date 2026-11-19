@@ -8,10 +8,46 @@ import type {
 import { createBaseAdapter } from './base.js';
 import { createProxyNamespace, type DynamicProxyNamespace } from './proxy-factory.js';
 
+export interface ThreeSceneLike {
+	add?: (obj: unknown) => void;
+	remove?: (obj: unknown) => void;
+	dispose?: () => void;
+}
+
+export interface ThreeRuntimeNamespace {
+	WebGPURenderer?: new (options: Record<string, unknown>) => {
+		init?: () => Promise<void>;
+		render?: (scene: unknown, camera: unknown) => void;
+		dispose?: () => void;
+	};
+	WebGLRenderer?: new (options: Record<string, unknown>) => {
+		render?: (scene: unknown, camera: unknown) => void;
+		dispose?: () => void;
+	};
+	Scene?: new () => ThreeSceneLike;
+	Mesh?: new (geometry: unknown, material: unknown) => object;
+	Group?: new () => object;
+	PerspectiveCamera?: new (fov: number, aspect: number, near: number, far: number) => unknown;
+	OrthographicCamera?: new (...args: number[]) => unknown;
+	DirectionalLight?: new (color?: string | number, intensity?: number) => object;
+	AmbientLight?: new (color?: string | number, intensity?: number) => object;
+	PointLight?: new (color?: string | number, intensity?: number) => object;
+	BoxGeometry?: new () => { dispose?: () => void };
+	SphereGeometry?: new () => { dispose?: () => void };
+	TorusGeometry?: new () => { dispose?: () => void };
+	CylinderGeometry?: new () => { dispose?: () => void };
+	IcosahedronGeometry?: new () => { dispose?: () => void };
+	PlaneGeometry?: new () => { dispose?: () => void };
+	MeshStandardMaterial?: new (opts: Record<string, unknown>) => { dispose?: () => void };
+	[key: string]: unknown;
+}
+
 export interface ThreeAdapterOptions {
 	antialias?: boolean;
 	powerPreference?: 'high-performance' | 'low-power';
 	toneMapping?: 'aces' | 'neutral' | 'none';
+	/** Optional `three` namespace for live `WebGPURenderer` / `WebGLRenderer` rendering. */
+	runtime?: ThreeRuntimeNamespace;
 }
 
 export type ThreeProxyClass =
@@ -27,6 +63,38 @@ export type ThreeProxyClass =
 	| 'SphereGeometry'
 	| 'TorusGeometry';
 
+function resolveThreeRuntime(explicit?: ThreeRuntimeNamespace): ThreeRuntimeNamespace | undefined {
+	if (explicit) return explicit;
+	const g = globalThis as { THREE?: ThreeRuntimeNamespace };
+	return g.THREE;
+}
+
+function applyThreeTransform(handle: unknown, props: SceneNodeDescriptor['props']): void {
+	if (!handle || typeof handle !== 'object') return;
+	const obj = handle as {
+		position?: { set?: (x: number, y: number, z: number) => void };
+		rotation?: { set?: (x: number, y: number, z: number) => void };
+		scale?: { set?: (x: number, y: number, z: number) => void };
+		visible?: boolean;
+	};
+	if (props.position && obj.position?.set) {
+		obj.position.set(props.position[0], props.position[1], props.position[2]);
+	}
+	if (props.rotation && obj.rotation?.set) {
+		obj.rotation.set(props.rotation[0], props.rotation[1], props.rotation[2]);
+	}
+	if (props.scale !== undefined && obj.scale?.set) {
+		if (typeof props.scale === 'number') {
+			obj.scale.set(props.scale, props.scale, props.scale);
+		} else {
+			obj.scale.set(props.scale[0], props.scale[1], props.scale[2]);
+		}
+	}
+	if (props.visible !== undefined) {
+		obj.visible = props.visible;
+	}
+}
+
 export function createThreeTslBinding(shader: ShaderSource, backend: ResolvedBackend) {
 	return {
 		compiler: 'Three Shading Language (TSL)',
@@ -36,7 +104,8 @@ export function createThreeTslBinding(shader: ShaderSource, backend: ResolvedBac
 }
 
 /**
- * Creates a Three.js adapter powered by `WebGPURenderer` with automatic WebGL2 backend fallback
+ * Creates a Three.js adapter powered by `WebGPURenderer` with automatic WebGL2 backend fallback,
+ * optional live `three` runtime bridge (`options.runtime` or `globalThis.THREE`),
  * and TSL node shader bindings.
  */
 export function createThreeAdapter(options: ThreeAdapterOptions = {}): RenderAdapter {
@@ -56,7 +125,29 @@ export function createThreeAdapter(options: ThreeAdapterOptions = {}): RenderAda
 await renderer.init();
 const scene = new THREE.Scene();`,
 
-		async onCreateRoot(_canvas, backend, sharedGpuDevice) {
+		async onCreateRoot(canvas, backend, sharedGpuDevice) {
+			const rt = resolveThreeRuntime(options.runtime);
+			if (rt?.Scene && (rt.WebGPURenderer || rt.WebGLRenderer)) {
+				try {
+					let nativeEngine: unknown;
+					if (backend === 'webgpu' && rt.WebGPURenderer) {
+						const renderer = new rt.WebGPURenderer({ canvas, antialias, forceWebGL: false });
+						await renderer.init?.();
+						nativeEngine = renderer;
+					} else if (rt.WebGLRenderer) {
+						nativeEngine = new rt.WebGLRenderer({ canvas, antialias });
+					} else if (rt.WebGPURenderer) {
+						const renderer = new rt.WebGPURenderer({ canvas, antialias, forceWebGL: true });
+						await renderer.init?.();
+						nativeEngine = renderer;
+					}
+					const nativeScene = new rt.Scene();
+					return { nativeEngine, nativeScene };
+				} catch {
+					// Fall back to software projection metadata handle
+				}
+			}
+
 			return {
 				nativeEngine: {
 					kind: 'THREE.WebGPURenderer',
@@ -71,6 +162,72 @@ const scene = new THREE.Scene();`,
 		},
 
 		onCreateNode(root: AdapterRootHandle, descriptor: SceneNodeDescriptor) {
+			const rt = resolveThreeRuntime(options.runtime);
+			const scene = root.nativeScene as ThreeSceneLike | undefined;
+
+			if (rt && scene && typeof scene.add === 'function') {
+				let obj: object | undefined;
+				let geom: { dispose?: () => void } | undefined;
+				let mat: { dispose?: () => void } | undefined;
+
+				if (
+					(descriptor.type === 'mesh' ||
+						descriptor.type === 'rigidbody' ||
+						descriptor.type === 'asset') &&
+					rt.Mesh &&
+					rt.MeshStandardMaterial
+				) {
+					const geomMap: Record<string, (new () => { dispose?: () => void }) | undefined> = {
+						box: rt.BoxGeometry,
+						sphere: rt.SphereGeometry,
+						torus: rt.TorusGeometry,
+						cylinder: rt.CylinderGeometry,
+						icosahedron: rt.IcosahedronGeometry,
+						plane: rt.PlaneGeometry
+					};
+					const GeomCtor = geomMap[descriptor.props.geometry ?? 'box'] ?? rt.BoxGeometry;
+					geom = GeomCtor ? new GeomCtor() : undefined;
+					mat = new rt.MeshStandardMaterial({
+						color: descriptor.props.color ?? '#38bdf8',
+						wireframe: descriptor.props.wireframe ?? false,
+						metalness: descriptor.props.metalness ?? 0.45,
+						roughness: descriptor.props.roughness ?? 0.35
+					});
+					obj = new rt.Mesh(geom, mat);
+				} else if (descriptor.type === 'camera' && rt.PerspectiveCamera) {
+					obj = new rt.PerspectiveCamera(
+						descriptor.props.fov ?? 48,
+						root.canvas.width / Math.max(1, root.canvas.height),
+						descriptor.props.near ?? 0.1,
+						descriptor.props.far ?? 100
+					) as object;
+				} else if (descriptor.type === 'light') {
+					if (descriptor.props.lightType === 'ambient' && rt.AmbientLight) {
+						obj = new rt.AmbientLight('#ffffff', descriptor.props.intensity ?? 0.8);
+					} else if (rt.DirectionalLight) {
+						obj = new rt.DirectionalLight('#ffffff', descriptor.props.intensity ?? 1.1);
+					}
+				} else if (descriptor.type === 'group' && rt.Group) {
+					obj = new rt.Group();
+				} else if (descriptor.proxyClass && typeof rt[descriptor.proxyClass] === 'function') {
+					const Ctor = rt[descriptor.proxyClass] as new () => object;
+					obj = new Ctor();
+				}
+
+				if (obj) {
+					const rec = obj as Record<string, unknown>;
+					rec.name = descriptor.name;
+					applyThreeTransform(obj, descriptor.props);
+					scene.add(obj);
+					rec.dispose = () => {
+						scene.remove?.(obj);
+						geom?.dispose?.();
+						mat?.dispose?.();
+					};
+					return obj;
+				}
+			}
+
 			return {
 				threeType: descriptor.proxyClass ?? descriptor.type,
 				name: descriptor.name,
@@ -79,6 +236,29 @@ const scene = new THREE.Scene();`,
 					: undefined,
 				dispose: () => undefined
 			};
+		},
+
+		onUpdateProp(_root, node) {
+			if (node.nativeHandle) {
+				applyThreeTransform(node.nativeHandle, node.props);
+			}
+		},
+
+		onRenderFrame(root, nodes) {
+			let activeCamera: unknown = null;
+			for (const n of nodes) {
+				if (n.type === 'camera' && n.nativeHandle) {
+					activeCamera = n.nativeHandle;
+				}
+				if (n.nativeHandle && (n.type === 'rigidbody' || n.props.physics?.enabled)) {
+					applyThreeTransform(n.nativeHandle, n.props);
+				}
+			}
+			const renderer = root.nativeEngine as
+				{ render?: (scene: unknown, camera: unknown) => void } | undefined;
+			if (renderer?.render && root.nativeScene && activeCamera) {
+				renderer.render(root.nativeScene, activeCamera);
+			}
 		}
 	});
 }
@@ -157,6 +337,12 @@ export function migrateThrelteCode(source: string): ThrelteMigrationResult {
 		disposalsEliminated += 1;
 		return '';
 	});
+	if (!/\bonDestroy\s*\(/.test(output)) {
+		output = output.replace(
+			/^\s*import\s+\{\s*onDestroy\s*\}\s+from\s+['"]svelte['"];?\s*\n?/gm,
+			''
+		);
+	}
 
 	// 4. Replace <Canvas ...> / </Canvas> with <Stage adapter={threeAdapter} backend="auto">
 	output = output.replace(/<Canvas\b([^>]*)>/g, (_m, attrs: string) => {
@@ -186,11 +372,11 @@ export function migrateThrelteCode(source: string): ThrelteMigrationResult {
 
 	// 6. Collapse nested <T.Mesh ...><T.BoxGeometry ... /><T.MeshStandardMaterial ... /></T.Mesh>
 	output = output.replace(
-		/<T\.Mesh([^>]*)>\s*<T\.(\w+)Geometry([^>]*)\/>\s*<T\.Mesh\w*Material([^>]*)\/>\s*<\/T\.Mesh>/g,
+		/<T\.Mesh((?:=>|[^>])*)>\s*<T\.(\w+)Geometry((?:=>|[^>])*)\/>\s*<T\.Mesh\w*Material((?:=>|[^>])*)\/>\s*<\/T\.Mesh>/g,
 		(_m, meshAttrs: string, geomName: string, _geomAttrs: string, matAttrs: string) => {
 			tagsMigrated += 3;
 			const geom = geomName.toLowerCase();
-			return `<Mesh geometry="${geom}"${meshAttrs}${matAttrs} />`;
+			return `<Mesh geometry="${geom}"${meshAttrs}${matAttrs.trimEnd()} />`;
 		}
 	);
 

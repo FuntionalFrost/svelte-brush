@@ -1,0 +1,242 @@
+<script lang="ts">
+	import { Badge, Button, Callout, Card, CodeBlock, Container } from 'yaxa-svelte';
+
+	const closeScript = '</' + 'script>';
+
+	const installCode = `pnpm add svelte-brush
+# Optional native 3D / 2D engines (bring your own peer dependencies)
+pnpm add -D @babylonjs/core pixi.js three`;
+
+	const nativeBridgeCode = `${'<'}script lang="ts">
+  import * as BABYLON from '@babylonjs/core';
+  import { Stage, Group, Mesh, RigidBody, Text, Asset, createBabylonAdapter } from 'svelte-brush';
+
+  const babylon = createBabylonAdapter({ runtime: BABYLON });
+${closeScript}
+
+<Stage adapter={babylon} backend="auto" physics={{ fluidEnabled: true, restitution: 0.85 }}>
+  <Text text="Quantum Reactor" subtext="Babylon WebGPU + Pixi HUD" position={[0, 2.2, 0]} />
+  <Asset key="core-reactor" url="/assets/models/core-reactor.glb" kind="gltf" position={[2, 0.5, 0]} />
+
+  <Group autoRotate>
+    <Mesh geometry="icosahedron" color="#ff6b35" />
+  </Group>
+
+  <RigidBody
+    bodyType="dynamic"
+    collider="sphere"
+    buoyancy={1.4}
+    restitution={0.88}
+    tetherTarget={[0.8, 2.0, -0.8]}
+    tetherStiffness={18}
+  />
+</Stage>`;
+
+	const kitLoaderCode = `// src/routes/+page.ts
+import { preloadSceneAssets, serializeSceneForSSR } from 'svelte-brush/kit';
+import type { PageLoad } from './$types';
+
+export const load: PageLoad = async ({ fetch }) => {
+  const preloadedBundle = await preloadSceneAssets(
+    [
+      { key: 'core', url: '/assets/models/core-reactor.glb', kind: 'gltf' },
+      { key: 'env', url: '/assets/env/nebula-2k.hdr', kind: 'hdri' },
+      { key: 'atlas', url: '/assets/hud/controls-v8.json', kind: 'spritesheet' },
+      { key: 'boids', url: '/assets/shaders/boids-field.wgsl', kind: 'wgsl' }
+    ],
+    { bundleId: 'main-scene', fetchFn: fetch }
+  );
+
+  return { preloadedBundle };
+};`;
+
+	const entryPoints = [
+		{
+			pkg: 'svelte-brush',
+			desc: 'Full bundle: Layer 2 primitives, Layer 1 proxies, PhysicsWorld, WebGPU compute, & Kit helpers.'
+		},
+		{
+			pkg: 'svelte-brush/core',
+			desc: 'RenderAdapter contract, StageController context, ResourceRegistry, FrameScheduler, PhysicsWorld, WebGPUComputeRunner.'
+		},
+		{
+			pkg: 'svelte-brush/babylon',
+			desc: 'createBabylonAdapter(), injectBabylonScene(), <Babylon.*> dynamic proxy namespace.'
+		},
+		{
+			pkg: 'svelte-brush/pixi',
+			desc: 'createPixiAdapter(), createPixiDualShader() (WGSL+GLSL), <Pixi.*> dynamic proxy namespace.'
+		},
+		{
+			pkg: 'svelte-brush/three',
+			desc: 'createThreeAdapter(), createThreeTslBinding(), migrateThrelteCode(), <Three.*> proxy namespace.'
+		},
+		{
+			pkg: 'svelte-brush/kit',
+			desc: 'preloadSceneAssets(), createAssetStore(), parseAssetPayload(), detectWebGPUCapability(), serializeSceneForSSR().'
+		}
+	];
+
+	const primitives = [
+		{
+			name: '<Stage>',
+			props:
+				'adapter, backend, forceFallback, sharedDevice, interactiveOrbit, physics, onready, onnodeclick',
+			notes:
+				'Manages async WebGPU/WebGL2 initialization, ResizeObserver, offscreen auto-pause, and PhysicsWorld stepping.'
+		},
+		{
+			name: '<Mesh> & <Group>',
+			props: 'geometry, position, rotation, scale, shader, autoRotate, rotationSpeed, physics',
+			notes:
+				'Cross-engine hierarchical 3D transforms with deterministic HMR ResourceRegistry disposal.'
+		},
+		{
+			name: '<RigidBody>',
+			props:
+				'bodyType, collider, velocity, restitution, buoyancy, tetherTarget, tetherStiffness, oncollide',
+			notes:
+				'2-substep solver supporting dynamic/kinematic/fixed bodies, Hookean springs, Archimedes wave tank buoyancy, and collisions.'
+		},
+		{
+			name: '<Text> & <Asset>',
+			props:
+				'text, subtext, fontSize, align, key, url, kind (gltf | hdri | spritesheet | texture | wgsl)',
+			notes:
+				'Billboards 3D scene labels and renders preloaded/streamed binary GLB, HDRI, WGSL, and spritesheet assets.'
+		},
+		{
+			name: '<Layer> & <Sprite>',
+			props: 'adapter, mode ("2d-hud" | "3d-overlay"), blockPointerEvents, text, subtext, badge',
+			notes:
+				'Multi-pass hybrid composition (e.g. Pixi v8 HUD over Babylon/Three 3D world) blocking 3D raycasts behind 2D HUD hits.'
+		},
+		{
+			name: '<Compute> & <Inspector>',
+			props:
+				'mode ("galaxy" | "boids" | "vortex" | "wave"), particles, workgroups, wgsl, bind:open',
+			notes:
+				'Hardware GPUComputePipeline dispatcher when WebGPU is active + zero-dependency Scene Tree & telemetry Inspector overlay.'
+		}
+	];
+
+	const hooks = [
+		{
+			name: 'useStage()',
+			desc: 'Returns the reactive StageController instance (`sceneReady`, `backend`, `telemetry`, `nodes`, `physics`, `registry`).'
+		},
+		{
+			name: 'useTick(cb, priority)',
+			desc: 'Registers a priority-ordered per-frame callback tied to Svelte 5 $effect teardown.'
+		},
+		{
+			name: 'useTransform(init)',
+			desc: 'Runes-backed `{ position, rotation, scale }` state synchronized cleanly with render loops.'
+		},
+		{
+			name: 'useSpring(target, opts)',
+			desc: 'Frame-accurate spring interpolation running at priority -100 inside FrameScheduler.'
+		},
+		{
+			name: 'usePhysics()',
+			desc: 'Accesses the reactive PhysicsWorld (`restitution`, `fluidDensity`, `fluidLevel`, `collisionCount`, `applyImpulseAll`).'
+		},
+		{
+			name: 'useCompute(opts)',
+			desc: 'Adapts particle & workgroup counts dynamically across WebGPU and WebGL2 fallback.'
+		}
+	];
+</script>
+
+<section class="border-b border-neutral-200/70 py-12 dark:border-neutral-800/80">
+	<Container size="xl">
+		<div class="mb-8 flex flex-wrap items-end justify-between gap-4">
+			<div class="max-w-3xl space-y-3">
+				<div class="flex items-center gap-2">
+					<Badge variant="soft" color="primary">API Documentation</Badge>
+					<Badge variant="outline" color="neutral">v0.1.0</Badge>
+				</div>
+				<h1 class="text-3xl font-extrabold tracking-tight sm:text-4xl">
+					svelte-brush (USSG) Reference
+				</h1>
+				<p class="text-sm text-neutral-600 sm:text-base dark:text-neutral-300">
+					Universal Svelte Scene Graph (USSG) for Svelte 5 &amp; SvelteKit 3 — supporting Babylon.js
+					9.0+, PixiJS v8.23+, and Three.js with optional native runtime bindings, zero runtime UI
+					dependencies, and streaming asset preloading.
+				</p>
+			</div>
+
+			<Button variant="outline" color="neutral" href="/">Back to Live Studio</Button>
+		</div>
+
+		<Callout type="info" title="Zero Runtime UI Dependencies">
+			<code>svelte-brush</code> ships self-contained components bundled via
+			<code>@sveltejs/package</code> into <code>dist/</code> with full TypeScript declarations and optional
+			engine peer dependencies.
+		</Callout>
+
+		<div class="mt-8 grid gap-6 lg:grid-cols-2">
+			<Card variant="outline" padding="md">
+				<h2 class="mb-3 text-lg font-bold">Installation</h2>
+				<CodeBlock code={installCode} language="bash" filename="Terminal" />
+			</Card>
+
+			<Card variant="outline" padding="md">
+				<h2 class="mb-3 text-lg font-bold">Package Entry Points</h2>
+				<div class="space-y-2.5">
+					{#each entryPoints as item (item.pkg)}
+						<div
+							class="rounded-lg border border-neutral-200/70 p-2.5 text-xs dark:border-neutral-800"
+						>
+							<div class="font-mono font-semibold text-primary-600 dark:text-primary-400">
+								{item.pkg}
+							</div>
+							<div class="mt-0.5 text-neutral-600 dark:text-neutral-400">{item.desc}</div>
+						</div>
+					{/each}
+				</div>
+			</Card>
+		</div>
+
+		<div class="mt-8 grid gap-6 lg:grid-cols-2">
+			<Card variant="outline" padding="md">
+				<h2 class="mb-3 text-lg font-bold">Native Engine Bridge + Physics Example</h2>
+				<CodeBlock code={nativeBridgeCode} language="svelte" filename="NativeScene.svelte" />
+			</Card>
+
+			<Card variant="outline" padding="md">
+				<h2 class="mb-3 text-lg font-bold">SvelteKit Streaming Asset Loader</h2>
+				<CodeBlock code={kitLoaderCode} language="typescript" filename="+page.ts" />
+			</Card>
+		</div>
+
+		<div class="mt-10">
+			<h2 class="mb-4 text-xl font-bold">Layer 2 Semantic Primitives</h2>
+			<div class="grid gap-4 md:grid-cols-2">
+				{#each primitives as p (p.name)}
+					<Card variant="outline" padding="md">
+						<div class="font-mono text-sm font-bold text-primary-600 dark:text-primary-400">
+							{p.name}
+						</div>
+						<div class="mt-1 font-mono text-[11px] text-neutral-500">{p.props}</div>
+						<p class="mt-2 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+							{p.notes}
+						</p>
+					</Card>
+				{/each}
+			</div>
+		</div>
+
+		<div class="mt-10">
+			<h2 class="mb-4 text-xl font-bold">Runes &amp; Hooks</h2>
+			<div class="grid gap-4 md:grid-cols-3">
+				{#each hooks as h (h.name)}
+					<Card variant="subtle" padding="sm">
+						<div class="font-mono text-xs font-bold text-neutral-900 dark:text-white">{h.name}</div>
+						<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">{h.desc}</p>
+					</Card>
+				{/each}
+			</div>
+		</div>
+	</Container>
+</section>

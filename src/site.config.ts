@@ -42,11 +42,12 @@ export const siteConfig = defineSiteConfig({
 		]
 	},
 	nav: [
-		{ label: 'Live Studio', href: '#studio' },
-		{ label: 'Architecture', href: '#architecture' },
-		{ label: 'WebGPU', href: '#webgpu' },
-		{ label: 'Threlte Codemod', href: '#codemod' },
-		{ label: 'Roadmap', href: '#roadmap' }
+		{ label: 'Live Studio', href: '/#studio' },
+		{ label: 'Architecture', href: '/#architecture' },
+		{ label: 'WebGPU', href: '/#webgpu' },
+		{ label: 'Threlte Codemod', href: '/#codemod' },
+		{ label: 'Roadmap', href: '/#roadmap' },
+		{ label: 'Docs', href: '/docs' }
 	],
 	socials: {
 		github: 'https://github.com/FuntionalFrost/svelte-brush',

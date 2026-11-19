@@ -1,54 +1,154 @@
-# sv
+# svelte-brush (USSG)
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+**Universal Svelte Scene Graph (USSG)** — a WebGPU-first, renderer-agnostic declarative 2D + 3D graphics library and interactive studio for **Svelte 5** and **SvelteKit 3**, unifying **Babylon.js 9.0+**, **PixiJS v8.23+**, and **Three.js** behind a single pluggable `RenderAdapter` architecture.
 
-## Creating a project
+## Why USSG?
 
-If you're seeing this, you've probably already done this step. Congrats!
+- **Renderer-Agnostic Scene Graph**: Write `<Stage>`, `<Group>`, `<Camera>`, `<Light>`, `<Mesh>`, `<RigidBody>`, `<Text>`, `<Asset>`, `<Compute>`, and `<Inspector>` once and swap between `babylonAdapter`, `pixiAdapter`, and `threeAdapter`.
+- **WebGPU-First + Automatic WebGL2 Fallback**: Handles asynchronous `navigator.gpu` / `WebGPUEngine` / `WebGPURenderer` initialization cleanly with reactive `sceneReady` guards, fallback snippets, and hardware `GPUComputePipeline` dispatch via `WebGPUComputeRunner`.
+- **Hybrid 2D HUD + 3D World**: Layer PixiJS v8 2D vector HUD panels as Pass 2 over a 3D Babylon or Three stage sharing the same `GPUDevice`, blocking 3D raycasts automatically behind 2D sprites.
+- **Layer 1 Dynamic Proxies (`<Babylon.*>`, `<Pixi.*>`, `<Three.*>`)**: Solves the Babylon.js constructor scene injection problem automatically via `injectBabylonScene()`.
+- **Runes-Driven RigidBody Physics (`PhysicsWorld`)**: Built-in 2-substep solver for dynamic/kinematic/fixed rigid bodies, elastic restitution bounces, 3D Hookean spring tethers, Archimedes wave-tank buoyancy, and narrowphase collisions.
+- **Zero-Leak HMR Disposal**: Deterministic `ResourceRegistry` tied to Svelte 5 `$effect` teardown disposes GPU handles without destroying the root canvas across HMR reloads.
+- **SvelteKit-Native Asset Pipeline**: `preloadSceneAssets()`, `createAssetStore()` with live `fetch` + `ReadableStream` byte progress and GLB/HDRI/Spritesheet/WGSL payload inspection, plus `serializeSceneForSSR()` without disabling SSR.
+- **Zero Runtime UI Dependencies**: Self-contained `<Inspector />` overlay compiled to `dist/` via `@sveltejs/package`, with optional peer dependencies for `@babylonjs/core`, `pixi.js`, and `three`.
 
-```sh
-# create a new project
-npx sv create my-app
+## Architecture
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│  Layer 2: Cross-Engine Semantic Primitives                         │
+│  <Stage>, <Group>, <Layer>, <Camera>, <Light>, <Mesh>,             │
+│  <RigidBody>, <Text>, <Asset>, <Sprite>, <Compute>, <Inspector>    │
+└─────────────────────────────────┬──────────────────────────────────┘
+                                  │ RenderAdapter
+        ┌─────────────────────────┼─────────────────────────┐
+        ▼                         ▼                         ▼
+┌───────────────┐         ┌───────────────┐         ┌───────────────┐
+│ svelte-brush/ │         │ svelte-brush/ │         │ svelte-brush/ │
+│    babylon    │         │     pixi      │         │     three     │
+│ (<Babylon.*>) │         │  (<Pixi.*>)   │         │  (<Three.*>)  │
+└───────────────┘         └───────────────┘         └───────────────┘
+  Layer 1: Dynamic Proxies + Optional Live Engine Runtime Bridges
 ```
 
-To recreate this project with the same configuration:
+## Installation
 
-```sh
-# recreate this project
-pnpm dlx sv@1.4.0 create --template minimal --types ts --add prettier eslint tailwindcss="plugins:none" sveltekit-adapter="adapter:static" ai-tools="ide:gemini+tools:mcp,svelte-code-writer,svelte-core-bestpractices,svelte-file-editor+mcpSetup:remote+agentsMd:yes+optInSkills:none" --install pnpm svelte-brush
+```bash
+pnpm add svelte-brush
+# Optional native rendering engines (install only what you use):
+pnpm add -D @babylonjs/core pixi.js three
 ```
 
-## Adding features
+## Quick Start
 
-Add features to your project with `sv add`:
+### Declarative Multi-Engine Scene + RigidBody Physics
 
-```sh
-npx sv add
+```svelte
+<script lang="ts">
+	import {
+		Stage,
+		Camera,
+		Light,
+		Group,
+		Mesh,
+		RigidBody,
+		Text,
+		Asset,
+		Inspector,
+		babylonAdapter
+	} from 'svelte-brush';
+</script>
+
+<Stage
+	adapter={babylonAdapter}
+	backend="auto"
+	physics={{ enabled: true, fluidEnabled: true, restitution: 0.85 }}
+>
+	<Camera type="orbit" fov={48} position={[0, 2.2, 6.4]} />
+	<Light type="hemispheric" intensity={1.1} />
+
+	<Text text="USSG WebGPU Stage" position={[0, 2.25, 0]} />
+	<Asset
+		key="core-reactor"
+		url="/assets/models/core-reactor.glb"
+		kind="gltf"
+		position={[2, 0.5, 0]}
+	/>
+
+	<Group autoRotate>
+		<Mesh geometry="icosahedron" color="#ff6b35" />
+	</Group>
+
+	<RigidBody
+		name="Buoyant Sphere"
+		bodyType="dynamic"
+		collider="sphere"
+		buoyancy={1.4}
+		restitution={0.88}
+		tetherTarget={[0.8, 2.0, -0.8]}
+		tetherStiffness={18}
+	/>
+
+	<Inspector />
+</Stage>
 ```
 
-For example, to add Tailwind CSS:
+### Binding Real Engine Runtimes (`@babylonjs/core`, `pixi.js`, `three`)
 
-```sh
-npx sv add tailwindcss
+```ts
+import * as BABYLON from '@babylonjs/core';
+import * as PIXI from 'pixi.js';
+import * as THREE from 'three';
+import { createBabylonAdapter } from 'svelte-brush/babylon';
+import { createPixiAdapter } from 'svelte-brush/pixi';
+import { createThreeAdapter } from 'svelte-brush/three';
+
+export const babylon = createBabylonAdapter({ runtime: BABYLON });
+export const pixi = createPixiAdapter({ runtime: PIXI });
+export const three = createThreeAdapter({ runtime: THREE });
 ```
 
-## Developing
+### SvelteKit Asset Preloading (`+page.ts`)
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+```ts
+import { preloadSceneAssets, serializeSceneForSSR } from 'svelte-brush/kit';
+import type { PageLoad } from './$types';
 
-```sh
-npm run dev
+export const load: PageLoad = async ({ fetch }) => {
+	const preloadedBundle = await preloadSceneAssets(
+		[
+			{ key: 'core-icosahedron', url: '/assets/models/core-reactor.glb', kind: 'gltf' },
+			{ key: 'studio-hdri', url: '/assets/env/nebula-2k.hdr', kind: 'hdri' },
+			{ key: 'pixi-hud-atlas', url: '/assets/hud/controls-v8.json', kind: 'spritesheet' },
+			{ key: 'boids-compute', url: '/assets/shaders/boids-field.wgsl', kind: 'wgsl' }
+		],
+		{ bundleId: 'main-scene', fetchFn: fetch }
+	);
 
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+	return { preloadedBundle };
+};
 ```
 
-## Building
+### Threlte Migration Codemod
 
-To create a production version of your app:
+```ts
+import { migrateThrelteCode } from 'svelte-brush/three';
 
-```sh
-npm run build
+const { code, stats } = migrateThrelteCode(legacyThrelteSource);
 ```
 
-You can preview the production build with `npm run preview`.
+## Development Scripts
+
+```bash
+pnpm dev      # Start SvelteKit showcase studio
+pnpm check    # Run svelte-kit sync & svelte-check TypeScript validation
+pnpm lint     # Verify Prettier & ESLint rules
+pnpm test     # Run Vitest unit & integration test suite
+pnpm build    # Build static SvelteKit site (build/) and npm library (dist/)
+pnpm package  # Build only the npm package into dist/ via @sveltejs/package
+```
+
+## License
+
+MIT

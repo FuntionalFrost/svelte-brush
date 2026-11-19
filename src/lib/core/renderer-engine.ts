@@ -572,6 +572,7 @@ export function renderUnifiedScene(
 			if (
 				n.type !== 'mesh' &&
 				n.type !== 'rigidbody' &&
+				n.type !== 'asset' &&
 				!(n.type === 'proxy' && n.engine !== 'pixi')
 			)
 				continue;
@@ -775,6 +776,87 @@ export function renderUnifiedScene(
 				}
 			}
 		}
+
+		// Floating tags for Preloaded <Asset> nodes & 3D <Text> billboards
+		for (const n of allNodes) {
+			if ((n.type !== 'asset' && n.type !== 'text') || n.props.visible === false) continue;
+			const transform = resolveWorldTransform(n, nodeMap, elapsed);
+			if (!transform.visible) continue;
+
+			if (n.type === 'asset') {
+				const tagY = transform.position[1] + Math.max(0.75, transform.scale[1] * 0.95);
+				const tagPt = projectToScreen(
+					[transform.position[0], tagY, transform.position[2]],
+					orbit,
+					width,
+					height,
+					cameraFov
+				);
+				if (!tagPt) continue;
+				const label = `[${(n.props.assetKind ?? 'gltf').toUpperCase()}] ${n.props.assetKey ?? n.name}`;
+				ctx.save();
+				ctx.font = '600 10px JetBrains Mono, monospace';
+				const tw = ctx.measureText(label).width + 14;
+				ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+				ctx.strokeStyle = n.props.color ?? palette.accent;
+				ctx.lineWidth = 1;
+				ctx.beginPath();
+				ctx.roundRect(tagPt.x - tw / 2, tagPt.y - 18, tw, 18, 6);
+				ctx.fill();
+				ctx.stroke();
+				ctx.fillStyle = '#e2e8f0';
+				ctx.textAlign = 'center';
+				ctx.fillText(label, tagPt.x, tagPt.y - 6);
+				ctx.restore();
+				continue;
+			}
+
+			// n.type === 'text'
+			const textPt = projectToScreen(transform.position, orbit, width, height, cameraFov);
+			if (!textPt) continue;
+			drawCalls += 1;
+
+			const isSelected = state.selectedNodeId === n.id;
+			const isHovered = state.hoveredNodeId === n.id;
+			const accent = n.props.color ?? '#f8fafc';
+			const fontPx = Math.max(10, Math.min(22, n.props.fontSize ?? 13));
+			const mainText = n.props.text ?? n.name;
+			const subText = n.props.subtext;
+			const align = n.props.align ?? 'center';
+
+			ctx.save();
+			ctx.globalAlpha = n.props.opacity ?? 1;
+			ctx.font = `700 ${fontPx}px Inter, system-ui, sans-serif`;
+			const mainW = ctx.measureText(mainText).width;
+			ctx.font = '500 10px JetBrains Mono, monospace';
+			const subW = subText ? ctx.measureText(subText).width : 0;
+			const boxW = Math.max(mainW, subW) + 22;
+			const boxH = subText ? fontPx + 24 : fontPx + 14;
+			const boxX =
+				align === 'left' ? textPt.x : align === 'right' ? textPt.x - boxW : textPt.x - boxW / 2;
+			const boxY = textPt.y - boxH / 2;
+
+			ctx.fillStyle = 'rgba(9, 13, 22, 0.84)';
+			ctx.strokeStyle = isSelected ? '#fde047' : isHovered ? '#ffffff' : accent;
+			ctx.lineWidth = isSelected || isHovered ? 1.8 : 1.15;
+			ctx.beginPath();
+			ctx.roundRect(boxX, boxY, boxW, boxH, 9);
+			ctx.fill();
+			ctx.stroke();
+
+			ctx.textAlign = align;
+			const textX = align === 'left' ? boxX + 11 : align === 'right' ? boxX + boxW - 11 : textPt.x;
+			ctx.fillStyle = accent;
+			ctx.font = `700 ${fontPx}px Inter, system-ui, sans-serif`;
+			ctx.fillText(mainText, textX, boxY + fontPx + 4);
+
+			if (subText) {
+				ctx.fillStyle = '#94a3b8';
+				ctx.font = '500 10px JetBrains Mono, monospace';
+				ctx.fillText(subText, textX, boxY + fontPx + 18);
+			}
+			ctx.restore();
+		}
 	}
 
 	if (options.passMode === '2d' || options.passMode === 'all') {
@@ -911,7 +993,13 @@ export function raycast3DMeshes(
 	let closest: RaycastHit | null = null;
 
 	for (const n of list) {
-		if (n.type !== 'mesh' && n.type !== 'rigidbody' && !(n.type === 'proxy' && n.engine !== 'pixi'))
+		if (
+			n.type !== 'mesh' &&
+			n.type !== 'rigidbody' &&
+			n.type !== 'asset' &&
+			n.type !== 'text' &&
+			!(n.type === 'proxy' && n.engine !== 'pixi')
+		)
 			continue;
 		const transform = resolveWorldTransform(n, nodeMap, elapsed);
 		if (!transform.visible) continue;

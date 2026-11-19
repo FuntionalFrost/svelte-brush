@@ -1,0 +1,6 @@
+#?RADIANCE
+# Generated for svelte-brush (USSG) WebGPU IBL Environment Showcase
+FORMAT=32-bit_rle_rgbe
+EXPOSURE=1.0
+
+-Y 512 +X 1024

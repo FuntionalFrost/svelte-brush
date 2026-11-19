@@ -21,6 +21,7 @@
 		type TabItem
 	} from 'yaxa-svelte';
 	import {
+		Asset,
 		Babylon,
 		babylonAdapter,
 		BOIDS_COMPUTE_WGSL,
@@ -42,6 +43,7 @@
 		RigidBody,
 		Sprite,
 		Stage,
+		Text,
 		threeAdapter,
 		type BackendPreference,
 		type CollisionEvent,
@@ -599,6 +601,23 @@ ${closeScriptTag}
 
 			<Camera type="orbit" fov={48} position={[0, 2.2, 6.4]} />
 			<Light type="hemispheric" intensity={1.15} position={[3, 5, 4]} />
+			<Text
+				name="3D Stage Label"
+				text="USSG WebGPU Stage"
+				subtext="Shared Device · Physics + Compute"
+				position={[0, 2.25, 0]}
+				color={engineAccent}
+			/>
+			<Asset
+				key="core-icosahedron"
+				url="/assets/models/core-reactor.glb"
+				kind="gltf"
+				name="Preloaded Reactor GLB"
+				geometry="icosahedron"
+				position={[2.05, 0.55, 0.55]}
+				scale={0.58}
+				color="#38bdf8"
+			/>
 
 			<Compute
 				mode={computeMode}
@@ -1171,6 +1190,11 @@ ${closeScriptTag}
 								<div class="font-medium">{item.key}</div>
 								<div class="font-mono text-[10px] text-neutral-500">
 									{item.url} · {item.sizeKb} KB
+									{#if item.parsedMeta?.summary}
+										<span class="text-emerald-600 dark:text-emerald-400">
+											· {item.parsedMeta.summary}
+										</span>
+									{/if}
 								</div>
 							</div>
 							<Badge

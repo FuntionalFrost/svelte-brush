@@ -4,7 +4,7 @@ import type { PageLoad } from './$types';
 
 export const prerender = true;
 
-export const load: PageLoad = async () => {
+export const load: PageLoad = async ({ fetch }) => {
 	const sceneManifest = [
 		{
 			key: 'core-icosahedron',
@@ -33,7 +33,8 @@ export const load: PageLoad = async () => {
 	];
 
 	const preloadedBundle = await preloadSceneAssets(sceneManifest, {
-		bundleId: 'ussg-showcase-bundle'
+		bundleId: 'ussg-showcase-bundle',
+		fetchFn: fetch
 	});
 
 	const ssrSceneSnapshot = serializeSceneForSSR([

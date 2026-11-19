@@ -1,0 +1,33 @@
+{
+  "frames": {
+    "hud_reactor_btn.png": {
+      "frame": { "x": 0, "y": 0, "w": 196, "h": 68 },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": { "x": 0, "y": 0, "w": 196, "h": 68 },
+      "sourceSize": { "w": 196, "h": 68 }
+    },
+    "hud_device_badge.png": {
+      "frame": { "x": 0, "y": 72, "w": 196, "h": 64 },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": { "x": 0, "y": 0, "w": 196, "h": 64 },
+      "sourceSize": { "w": 196, "h": 64 }
+    },
+    "hud_physics_pulse.png": {
+      "frame": { "x": 200, "y": 0, "w": 128, "h": 48 },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": { "x": 0, "y": 0, "w": 128, "h": 48 },
+      "sourceSize": { "w": 128, "h": 48 }
+    }
+  },
+  "meta": {
+    "app": "svelte-brush-ussg",
+    "version": "1.0",
+    "image": "controls-v8.png",
+    "format": "RGBA8888",
+    "size": { "w": 512, "h": 256 },
+    "scale": "1"
+  }
+}

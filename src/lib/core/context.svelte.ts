@@ -220,7 +220,11 @@ export class StageController {
 		const currentSelected = untrack(() => this.selectedNodeId);
 		if (
 			!currentSelected &&
-			(input.type === 'mesh' || input.type === 'rigidbody' || input.type === 'sprite')
+			(input.type === 'mesh' ||
+				input.type === 'rigidbody' ||
+				input.type === 'asset' ||
+				input.type === 'text' ||
+				input.type === 'sprite')
 		) {
 			this.selectedNodeId = id;
 		}
@@ -287,7 +291,12 @@ export class StageController {
 		const currentSelected = untrack(() => this.selectedNodeId);
 		if (currentSelected === id) {
 			const nextMesh = Array.from(this.nodes.values()).find(
-				(n) => n.type === 'mesh' || n.type === 'rigidbody' || n.type === 'sprite'
+				(n) =>
+					n.type === 'mesh' ||
+					n.type === 'rigidbody' ||
+					n.type === 'asset' ||
+					n.type === 'text' ||
+					n.type === 'sprite'
 			);
 			this.selectedNodeId = nextMesh?.id ?? null;
 		}

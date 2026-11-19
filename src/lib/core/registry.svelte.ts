@@ -24,6 +24,8 @@ export interface DisposalEvent {
 const RESOURCE_PROFILE: Record<SceneNodeKind, GpuResourceKind[]> = {
 	mesh: ['geometry', 'material', 'shaderPipeline', 'sceneNode'],
 	rigidbody: ['geometry', 'material', 'shaderPipeline', 'sceneNode'],
+	text: ['texture', 'material', 'sceneNode'],
+	asset: ['geometry', 'material', 'texture', 'sceneNode'],
 	sprite: ['texture', 'material', 'sceneNode'],
 	compute: ['storageBuffer', 'shaderPipeline', 'sceneNode'],
 	light: ['sceneNode'],

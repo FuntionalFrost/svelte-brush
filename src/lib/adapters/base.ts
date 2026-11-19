@@ -1,3 +1,4 @@
+import { isHardwareGpuDevice, WebGPUComputeRunner } from '../core/compute-gpu.js';
 import {
 	raycast2DSprites,
 	raycast3DMeshes,
@@ -5,6 +6,7 @@ import {
 	type CanvasRenderContextState,
 	type FluidOverlayState
 } from '../core/renderer-engine.js';
+import { BOIDS_COMPUTE_WGSL } from '../core/shader.js';
 import type {
 	AdapterRootHandle,
 	BackendPreference,
@@ -29,6 +31,13 @@ export interface EngineAdapterConfig {
 		sharedGpuDevice: unknown
 	) => Promise<{ nativeEngine?: unknown; nativeScene?: unknown }>;
 	onCreateNode?: (root: AdapterRootHandle, descriptor: SceneNodeDescriptor) => unknown;
+	onUpdateProp?: (
+		root: AdapterRootHandle,
+		node: SceneNodeDescriptor,
+		key: string,
+		value: unknown
+	) => void;
+	onRenderFrame?: (root: AdapterRootHandle, nodes: SceneNodeDescriptor[], elapsed: number) => void;
 }
 
 const ROOT_CONTEXT_MAP = new WeakMap<AdapterRootHandle, CanvasRenderContextState>();
@@ -60,10 +69,12 @@ export function syncRootInteractiveState(
 
 /**
  * Shared adapter factory backing Babylon.js 9.0+, PixiJS v8.23+, and Three.js adapters.
- * Unifies canvas sizing, WebGPU/WebGL2 root tracking, multi-pass rendering, and 2D/3D raycasting.
+ * Unifies canvas sizing, WebGPU/WebGL2 root tracking, hardware WGSL compute dispatch,
+ * multi-pass rendering, and 2D/3D raycasting.
  */
 export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 	let elapsedTracker = 0;
+	const computeRunner = new WebGPUComputeRunner();
 
 	return {
 		id: config.id,
@@ -104,9 +115,17 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 			canvas.width = Math.round(width * dpr);
 			canvas.height = Math.round(height * dpr);
 
+			// Only request 2D software canvas context when native 3D WebGPU/WebGL engine isn't owning the canvas
+			const nativeOwnsCanvas =
+				typeof hooks.nativeScene === 'object' &&
+				hooks.nativeScene !== null &&
+				('render' in hooks.nativeScene ||
+					'addChild' in hooks.nativeScene ||
+					'add' in hooks.nativeScene);
+
 			ROOT_CONTEXT_MAP.set(handle, {
 				canvas,
-				ctx: canvas.getContext('2d'),
+				ctx: nativeOwnsCanvas ? null : canvas.getContext('2d'),
 				width,
 				height,
 				dpr,
@@ -141,15 +160,19 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 		},
 
 		updateProp(
-			_root: AdapterRootHandle,
+			root: AdapterRootHandle,
 			node: SceneNodeDescriptor,
 			key: string,
 			value: unknown
 		): void {
 			(node.props as Record<string, unknown>)[key] = value;
+			config.onUpdateProp?.(root, node, key, value);
 		},
 
 		disposeNode(_root: AdapterRootHandle, node: SceneNodeDescriptor): number {
+			if (node.type === 'compute') {
+				computeRunner.disposeNode(node.id);
+			}
 			const handle = node.nativeHandle as
 				{ dispose?: () => void; destroy?: () => void } | undefined;
 			if (handle?.dispose) handle.dispose();
@@ -165,6 +188,27 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 			options: { clear: boolean; passIndex: number }
 		): RenderPassStats {
 			elapsedTracker = elapsed;
+			const allNodes = Array.from(nodes);
+
+			// Execute hardware WGSL compute dispatches when a real WebGPU GPUDevice is attached
+			if (root.backend === 'webgpu' && isHardwareGpuDevice(root.sharedGpuDevice)) {
+				for (const n of allNodes) {
+					if (n.type !== 'compute' || n.props.visible === false) continue;
+					const particles = n.props.particles ?? 420;
+					const workgroups = n.props.workgroups ?? Math.ceil(particles / 64);
+					computeRunner.dispatch(
+						root.sharedGpuDevice,
+						n.id,
+						n.props.wgsl ?? BOIDS_COMPUTE_WGSL,
+						workgroups,
+						particles,
+						elapsed
+					);
+				}
+			}
+
+			config.onRenderFrame?.(root, allNodes, elapsed);
+
 			const state = ROOT_CONTEXT_MAP.get(root);
 			if (!state) {
 				return {
@@ -179,7 +223,7 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 			const passMode =
 				options.passIndex > 0 && config.id === 'pixi' ? '2d' : config.defaultPassMode;
 
-			return renderUnifiedScene(state, nodes, elapsed, {
+			return renderUnifiedScene(state, allNodes, elapsed, {
 				clear: options.clear,
 				passMode
 			});
@@ -215,6 +259,9 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 		},
 
 		destroyRoot(root: AdapterRootHandle): void {
+			computeRunner.destroy();
+			const nativeScene = root.nativeScene as { dispose?: () => void } | undefined;
+			if (nativeScene?.dispose) nativeScene.dispose();
 			const native = root.nativeEngine as
 				{ dispose?: () => void; destroy?: () => void } | undefined;
 			if (native?.dispose) native.dispose();

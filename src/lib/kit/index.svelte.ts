@@ -10,6 +10,13 @@ export interface AssetManifestItem {
 	sizeKb?: number;
 }
 
+export interface ParsedAssetMeta {
+	format: string;
+	byteLength: number;
+	summary: string;
+	valid: boolean;
+}
+
 export interface AssetEntry {
 	key: string;
 	url: string;
@@ -18,6 +25,7 @@ export interface AssetEntry {
 	status: 'queued' | 'loading' | 'ready' | 'cached';
 	progress: number;
 	loadedAt?: number;
+	parsedMeta?: ParsedAssetMeta;
 }
 
 export interface PreloadedSceneBundle {
@@ -54,44 +62,216 @@ export interface SerializedSSRScene {
 // Client-only cache surviving SvelteKit goto() route transitions
 const CLIENT_ASSET_CACHE = new SvelteMap<string, AssetEntry>();
 
+const textDecoder = new TextDecoder();
+
+/**
+ * Inspects fetched binary or text asset payloads to validate format headers and extract metadata.
+ */
+export function parseAssetPayload(kind: AssetKind, bytes: Uint8Array): ParsedAssetMeta {
+	const byteLength = bytes.byteLength;
+
+	if (kind === 'gltf') {
+		const isGlb =
+			byteLength >= 20 &&
+			bytes[0] === 0x67 &&
+			bytes[1] === 0x6c &&
+			bytes[2] === 0x54 &&
+			bytes[3] === 0x46;
+		if (isGlb) {
+			const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+			const version = view.getUint32(4, true);
+			const jsonLen = view.getUint32(12, true);
+			let meshCount = 0;
+			if (20 + jsonLen <= byteLength) {
+				try {
+					const json = JSON.parse(textDecoder.decode(bytes.subarray(20, 20 + jsonLen))) as {
+						meshes?: unknown[];
+					};
+					meshCount = Array.isArray(json.meshes) ? json.meshes.length : 0;
+				} catch {
+					meshCount = 0;
+				}
+			}
+			return {
+				format: 'glTF 2.0 GLB',
+				byteLength,
+				summary: `GLB v${version} · ${meshCount} mesh(es) (${byteLength} B)`,
+				valid: true
+			};
+		}
+
+		const text = textDecoder.decode(bytes.subarray(0, Math.min(byteLength, 2048))).trim();
+		const validJsonGltf = text.startsWith('{') && text.includes('"asset"');
+		return {
+			format: 'glTF JSON',
+			byteLength,
+			summary: validJsonGltf ? `glTF JSON (${byteLength} B)` : `Invalid glTF (${byteLength} B)`,
+			valid: validJsonGltf
+		};
+	}
+
+	if (kind === 'hdri') {
+		const header = textDecoder.decode(bytes.subarray(0, Math.min(byteLength, 512)));
+		const validHdr = header.startsWith('#?RADIANCE') || header.startsWith('#?RGBE');
+		const dimsMatch = /-Y\s+(\d+)\s+\+X\s+(\d+)/.exec(header);
+		const dims = dimsMatch ? `${dimsMatch[2]}x${dimsMatch[1]}` : 'RGBE';
+		return {
+			format: 'Radiance HDR',
+			byteLength,
+			summary: validHdr ? `Radiance HDR (${dims})` : `Unrecognized HDR (${byteLength} B)`,
+			valid: validHdr
+		};
+	}
+
+	if (kind === 'spritesheet') {
+		try {
+			const json = JSON.parse(textDecoder.decode(bytes)) as {
+				frames?: Record<string, unknown>;
+			};
+			const count = json.frames ? Object.keys(json.frames).length : 0;
+			return {
+				format: 'PixiJS Atlas JSON',
+				byteLength,
+				summary: `Spritesheet (${count} frames)`,
+				valid: count > 0
+			};
+		} catch {
+			return {
+				format: 'PixiJS Atlas JSON',
+				byteLength,
+				summary: `Invalid spritesheet JSON`,
+				valid: false
+			};
+		}
+	}
+
+	if (kind === 'wgsl') {
+		const source = textDecoder.decode(bytes);
+		const computeMatches = source.match(/@(compute|vertex|fragment)\b/g) ?? [];
+		const valid = computeMatches.length > 0;
+		return {
+			format: 'WGSL Shader',
+			byteLength,
+			summary: valid
+				? `WGSL (${computeMatches.length} entry point${computeMatches.length === 1 ? '' : 's'})`
+				: `WGSL (${byteLength} B)`,
+			valid
+		};
+	}
+
+	const isPng =
+		byteLength >= 4 &&
+		bytes[0] === 0x89 &&
+		bytes[1] === 0x50 &&
+		bytes[2] === 0x4e &&
+		bytes[3] === 0x47;
+	const isJpeg = byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+	return {
+		format: isPng ? 'PNG Texture' : isJpeg ? 'JPEG Texture' : 'Binary Texture',
+		byteLength,
+		summary: `${isPng ? 'PNG' : isJpeg ? 'JPEG' : 'Texture'} (${byteLength} B)`,
+		valid: isPng || isJpeg || byteLength > 0
+	};
+}
+
+async function fetchAndParseAsset(
+	url: string,
+	kind: AssetKind,
+	fetchFn: typeof fetch,
+	onProgress?: (pct: number) => void
+): Promise<ParsedAssetMeta> {
+	const res = await fetchFn(url);
+	if (!res.ok) {
+		throw new Error(`Asset fetch failed (${res.status}) for ${url}`);
+	}
+
+	const totalHeader = Number(res.headers?.get?.('content-length') ?? 0);
+	if (res.body && typeof res.body.getReader === 'function') {
+		const reader = res.body.getReader();
+		const chunks: Uint8Array[] = [];
+		let received = 0;
+
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (value) {
+				chunks.push(value);
+				received += value.byteLength;
+				if (totalHeader > 0 && onProgress) {
+					onProgress(Math.min(96, Math.max(15, Math.round((received / totalHeader) * 100))));
+				}
+			}
+		}
+
+		const merged = new Uint8Array(received);
+		let offset = 0;
+		for (const chunk of chunks) {
+			merged.set(chunk, offset);
+			offset += chunk.byteLength;
+		}
+		onProgress?.(100);
+		return parseAssetPayload(kind, merged);
+	}
+
+	const buf = new Uint8Array(await res.arrayBuffer());
+	onProgress?.(100);
+	return parseAssetPayload(kind, buf);
+}
+
 /**
  * SvelteKit-safe asset preloader designed for `+page.ts` / `+layout.ts` load functions.
- * Runs safely during SSR without `export const ssr = false` and reuses cached entries
- * across client-side `goto()` navigations.
+ * Runs safely during SSR without `export const ssr = false`, parses real `/assets/*` payloads
+ * when `fetchFn` (or browser `fetch`) is provided, and reuses cached entries across `goto()`.
  */
 export async function preloadSceneAssets(
 	manifest: AssetManifestItem[],
-	options: { bundleId?: string } = {}
+	options: { bundleId?: string; fetchFn?: typeof fetch } = {}
 ): Promise<PreloadedSceneBundle> {
 	const isBrowser = typeof window !== 'undefined';
+	const activeFetch =
+		options.fetchFn ?? (isBrowser && typeof fetch === 'function' ? fetch : undefined);
 	let cachedCount = 0;
 	let totalSizeKb = 0;
 
-	const items: AssetEntry[] = manifest.map((item) => {
-		const sizeKb = item.sizeKb ?? 240;
-		totalSizeKb += sizeKb;
+	const items: AssetEntry[] = await Promise.all(
+		manifest.map(async (item) => {
+			const sizeKb = item.sizeKb ?? 240;
+			totalSizeKb += sizeKb;
 
-		if (isBrowser && CLIENT_ASSET_CACHE.has(item.key)) {
-			cachedCount += 1;
-			const cached = CLIENT_ASSET_CACHE.get(item.key)!;
-			return { ...cached, status: 'cached', progress: 100 };
-		}
+			if (isBrowser && CLIENT_ASSET_CACHE.has(item.key)) {
+				cachedCount += 1;
+				const cached = CLIENT_ASSET_CACHE.get(item.key)!;
+				return { ...cached, status: 'cached', progress: 100 };
+			}
 
-		const entry: AssetEntry = {
-			key: item.key,
-			url: item.url,
-			kind: item.kind,
-			sizeKb,
-			status: isBrowser ? 'ready' : 'queued',
-			progress: isBrowser ? 100 : 0,
-			loadedAt: isBrowser ? Date.now() : undefined
-		};
+			let parsedMeta: ParsedAssetMeta | undefined;
+			let fetched = false;
+			if (activeFetch) {
+				try {
+					parsedMeta = await fetchAndParseAsset(item.url, item.kind, activeFetch);
+					fetched = true;
+				} catch {
+					fetched = false;
+				}
+			}
 
-		if (isBrowser) {
-			CLIENT_ASSET_CACHE.set(item.key, entry);
-		}
-		return entry;
-	});
+			const entry: AssetEntry = {
+				key: item.key,
+				url: item.url,
+				kind: item.kind,
+				sizeKb,
+				status: isBrowser || fetched ? 'ready' : 'queued',
+				progress: isBrowser || fetched ? 100 : 0,
+				loadedAt: isBrowser || fetched ? Date.now() : undefined,
+				parsedMeta
+			};
+
+			if (isBrowser) {
+				CLIENT_ASSET_CACHE.set(item.key, entry);
+			}
+			return entry;
+		})
+	);
 
 	return {
 		id: options.bundleId ?? 'default-scene-bundle',
@@ -104,7 +284,7 @@ export async function preloadSceneAssets(
 
 /**
  * Reactive Svelte 5 Asset Store exposing typed runes (`asset.progress`, `asset.ready`, `asset.assets`)
- * hydrated from SvelteKit `load()` data or triggered interactively on the client.
+ * hydrated from SvelteKit `load()` data or streamed live via `fetch()` + `ReadableStream`.
  */
 export class SceneAssetStore {
 	assets = $state<AssetEntry[]>([]);
@@ -138,7 +318,11 @@ export class SceneAssetStore {
 		this.ready = this.assets.every((item) => item.progress >= 100);
 	}
 
-	async streamLoad(manifest: AssetManifestItem[], stepDelayMs = 140): Promise<void> {
+	async streamLoad(
+		manifest: AssetManifestItem[],
+		stepDelayMs = 140,
+		fetchFn?: typeof fetch
+	): Promise<void> {
 		if (this.loading) return;
 		this.loading = true;
 		this.ready = false;
@@ -164,20 +348,46 @@ export class SceneAssetStore {
 		this.cacheHits = hits;
 		this.recalculate();
 
+		const activeFetch =
+			fetchFn ?? (typeof window !== 'undefined' && typeof fetch === 'function' ? fetch : undefined);
+
 		for (let idx = 0; idx < this.assets.length; idx++) {
 			const entry = this.assets[idx];
 			if (entry.status === 'cached') continue;
 
-			for (const pct of [45, 78, 100]) {
-				await new Promise((r) => setTimeout(r, stepDelayMs));
-				entry.progress = pct;
-				if (pct >= 100) {
+			let loadedViaFetch = false;
+			if (activeFetch) {
+				try {
+					const parsedMeta = await fetchAndParseAsset(entry.url, entry.kind, activeFetch, (pct) => {
+						entry.progress = pct;
+						this.assets = [...this.assets];
+						this.recalculate();
+					});
+					entry.progress = 100;
 					entry.status = 'ready';
 					entry.loadedAt = Date.now();
+					entry.parsedMeta = parsedMeta;
 					CLIENT_ASSET_CACHE.set(entry.key, { ...entry });
+					this.assets = [...this.assets];
+					this.recalculate();
+					loadedViaFetch = true;
+				} catch {
+					loadedViaFetch = false;
 				}
-				this.assets = [...this.assets];
-				this.recalculate();
+			}
+
+			if (!loadedViaFetch) {
+				for (const pct of [45, 78, 100]) {
+					await new Promise((r) => setTimeout(r, stepDelayMs));
+					entry.progress = pct;
+					if (pct >= 100) {
+						entry.status = 'ready';
+						entry.loadedAt = Date.now();
+						CLIENT_ASSET_CACHE.set(entry.key, { ...entry });
+					}
+					this.assets = [...this.assets];
+					this.recalculate();
+				}
 			}
 		}
 
@@ -190,7 +400,8 @@ export class SceneAssetStore {
 		this.assets = this.assets.map((item) => ({
 			...item,
 			status: 'queued',
-			progress: 0
+			progress: 0,
+			parsedMeta: undefined
 		}));
 		this.recalculate();
 	}
