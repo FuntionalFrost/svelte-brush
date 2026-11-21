@@ -12,6 +12,7 @@ export interface ThreeSceneLike {
 	add?: (obj: unknown) => void;
 	remove?: (obj: unknown) => void;
 	dispose?: () => void;
+	children?: unknown[];
 }
 
 export interface ThreeRuntimeNamespace {
@@ -39,6 +40,22 @@ export interface ThreeRuntimeNamespace {
 	IcosahedronGeometry?: new () => { dispose?: () => void };
 	PlaneGeometry?: new () => { dispose?: () => void };
 	MeshStandardMaterial?: new (opts: Record<string, unknown>) => { dispose?: () => void };
+	ShaderMaterial?: new (opts: Record<string, unknown>) => { dispose?: () => void };
+	Vector2?: new (x: number, y: number) => unknown;
+	Raycaster?: new () => {
+		setFromCamera?: (coords: unknown, camera: unknown) => void;
+		intersectObjects?: (
+			objects: unknown[],
+			recursive?: boolean
+		) => Array<{
+			object: unknown;
+			distance: number;
+			point?: { x: number; y: number; z: number };
+		}>;
+	};
+	GLTFLoader?: new () => {
+		loadAsync?: (url: string) => Promise<{ scene?: object }>;
+	};
 	[key: string]: unknown;
 }
 
@@ -175,7 +192,7 @@ const scene = new THREE.Scene();`,
 						descriptor.type === 'rigidbody' ||
 						descriptor.type === 'asset') &&
 					rt.Mesh &&
-					rt.MeshStandardMaterial
+					(rt.MeshStandardMaterial || rt.ShaderMaterial)
 				) {
 					const geomMap: Record<string, (new () => { dispose?: () => void }) | undefined> = {
 						box: rt.BoxGeometry,
@@ -187,13 +204,35 @@ const scene = new THREE.Scene();`,
 					};
 					const GeomCtor = geomMap[descriptor.props.geometry ?? 'box'] ?? rt.BoxGeometry;
 					geom = GeomCtor ? new GeomCtor() : undefined;
-					mat = new rt.MeshStandardMaterial({
-						color: descriptor.props.color ?? '#38bdf8',
-						wireframe: descriptor.props.wireframe ?? false,
-						metalness: descriptor.props.metalness ?? 0.45,
-						roughness: descriptor.props.roughness ?? 0.35
-					});
+					if (descriptor.props.shader && rt.ShaderMaterial) {
+						const tslBinding = createThreeTslBinding(descriptor.props.shader, root.backend);
+						mat = new rt.ShaderMaterial({
+							fragmentShader: tslBinding.source,
+							uniforms: descriptor.props.shader.uniforms ?? {},
+							wireframe: descriptor.props.wireframe ?? false
+						});
+					} else if (rt.MeshStandardMaterial) {
+						mat = new rt.MeshStandardMaterial({
+							color: descriptor.props.color ?? '#38bdf8',
+							wireframe: descriptor.props.wireframe ?? false,
+							metalness: descriptor.props.metalness ?? 0.45,
+							roughness: descriptor.props.roughness ?? 0.35
+						});
+					}
 					obj = new rt.Mesh(geom, mat);
+					if (
+						descriptor.type === 'asset' &&
+						descriptor.props.assetKind === 'gltf' &&
+						descriptor.props.assetUrl &&
+						rt.GLTFLoader
+					) {
+						const loader = new rt.GLTFLoader();
+						void loader.loadAsync?.(descriptor.props.assetUrl).then((gltf) => {
+							if (gltf?.scene && typeof (obj as { add?: (c: object) => void }).add === 'function') {
+								(obj as { add: (c: object) => void }).add(gltf.scene);
+							}
+						});
+					}
 				} else if (descriptor.type === 'camera' && rt.PerspectiveCamera) {
 					obj = new rt.PerspectiveCamera(
 						descriptor.props.fov ?? 48,
@@ -259,6 +298,36 @@ const scene = new THREE.Scene();`,
 			if (renderer?.render && root.nativeScene && activeCamera) {
 				renderer.render(root.nativeScene, activeCamera);
 			}
+		},
+
+		onRaycast(root, nodes, normX, normY) {
+			const rt = resolveThreeRuntime(options.runtime);
+			const scene = root.nativeScene as ThreeSceneLike | undefined;
+			if (!rt?.Raycaster || !rt.Vector2 || !scene) return null;
+
+			const camNode = nodes.find((n) => n.type === 'camera' && n.nativeHandle);
+			if (!camNode?.nativeHandle) return null;
+
+			const raycaster = new rt.Raycaster();
+			raycaster.setFromCamera?.(new rt.Vector2(normX, normY), camNode.nativeHandle);
+			const targets =
+				scene.children ?? nodes.map((n) => n.nativeHandle).filter((h): h is object => Boolean(h));
+			const hits = raycaster.intersectObjects?.(targets, true) ?? [];
+			if (hits.length === 0) return null;
+
+			const first = hits[0];
+			const matched = nodes.find((n) => n.nativeHandle === first.object);
+			if (!matched) return null;
+
+			return {
+				node: matched,
+				point: first.point
+					? [first.point.x, first.point.y, first.point.z]
+					: (matched.props.position ?? [0, 0, 0]),
+				normal: [0, 0, 1],
+				distance: Number((first.distance ?? 1).toFixed(2)),
+				layer: '3d'
+			};
 		}
 	});
 }

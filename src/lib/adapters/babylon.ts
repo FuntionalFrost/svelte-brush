@@ -25,6 +25,15 @@ export interface BabylonRuntimeNamespace {
 		render?: () => void;
 		dispose?: () => void;
 		meshes?: unknown[];
+		pick?: (
+			x: number,
+			y: number
+		) => {
+			hit?: boolean;
+			pickedMesh?: unknown;
+			pickedPoint?: { x: number; y: number; z: number };
+			distance?: number;
+		} | null;
 	};
 	MeshBuilder?: Record<
 		string,
@@ -33,6 +42,21 @@ export interface BabylonRuntimeNamespace {
 	Vector3?: new (x: number, y: number, z: number) => unknown;
 	Color3?: { FromHexString?: (hex: string) => unknown };
 	StandardMaterial?: new (name: string, scene: unknown) => object;
+	ShaderMaterial?: new (
+		name: string,
+		scene: unknown,
+		shaderPath: unknown,
+		options?: Record<string, unknown>
+	) => object;
+	Effect?: { ShadersStore?: Record<string, string> };
+	SceneLoader?: {
+		ImportMeshAsync?: (
+			meshNames: string,
+			rootUrl: string,
+			sceneFilename: string,
+			scene: unknown
+		) => Promise<{ meshes?: unknown[] }>;
+	};
 	[key: string]: unknown;
 }
 
@@ -231,6 +255,65 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 
 				if (nativeObj) {
 					applyBabylonTransform(nativeObj, descriptor.props);
+
+					// Bind ShaderMaterial or StandardMaterial on live Babylon meshes
+					let createdMaterial: { dispose?: () => void } | undefined;
+					if (descriptor.props.shader && rt.ShaderMaterial) {
+						const shaderName = descriptor.props.shader.name ?? `ussg_${descriptor.id}`;
+						if (rt.Effect?.ShadersStore) {
+							rt.Effect.ShadersStore[`${shaderName}FragmentShader`] =
+								root.backend === 'webgpu'
+									? descriptor.props.shader.wgsl
+									: descriptor.props.shader.glsl;
+						}
+						createdMaterial = new rt.ShaderMaterial(
+							`${descriptor.name}_mat`,
+							root.nativeScene,
+							{ fragment: shaderName },
+							{
+								attributes: ['position', 'normal', 'uv'],
+								uniforms: ['worldViewProjection', 'uTime', 'uColor']
+							}
+						) as { dispose?: () => void };
+						(nativeObj as Record<string, unknown>).material = createdMaterial;
+					} else if (descriptor.props.color && rt.StandardMaterial) {
+						const stdMat = new rt.StandardMaterial(`${descriptor.name}_std`, root.nativeScene);
+						if (rt.Color3?.FromHexString) {
+							(stdMat as Record<string, unknown>).diffuseColor = rt.Color3.FromHexString(
+								descriptor.props.color
+							);
+						}
+						if (descriptor.props.wireframe !== undefined) {
+							(stdMat as Record<string, unknown>).wireframe = descriptor.props.wireframe;
+						}
+						createdMaterial = stdMat as { dispose?: () => void };
+						(nativeObj as Record<string, unknown>).material = createdMaterial;
+					}
+
+					// Trigger native GLTF SceneLoader import for <Asset kind="gltf"> nodes
+					if (
+						descriptor.type === 'asset' &&
+						descriptor.props.assetKind === 'gltf' &&
+						descriptor.props.assetUrl &&
+						rt.SceneLoader?.ImportMeshAsync
+					) {
+						const url = descriptor.props.assetUrl;
+						const splitIdx = url.lastIndexOf('/');
+						const rootUrl = splitIdx >= 0 ? url.slice(0, splitIdx + 1) : '/';
+						const fileName = splitIdx >= 0 ? url.slice(splitIdx + 1) : url;
+						void rt.SceneLoader.ImportMeshAsync('', rootUrl, fileName, root.nativeScene).catch(
+							() => undefined
+						);
+					}
+
+					if (createdMaterial) {
+						const meshDispose = (nativeObj as { dispose?: () => void }).dispose;
+						(nativeObj as { dispose?: () => void }).dispose = () => {
+							createdMaterial?.dispose?.();
+							meshDispose?.call(nativeObj);
+						};
+					}
+
 					return nativeObj;
 				}
 			}
@@ -262,6 +345,41 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 			}
 			const scene = root.nativeScene as { render?: () => void } | undefined;
 			scene?.render?.();
+		},
+
+		onRaycast(root, nodes, normX, normY, width, height) {
+			const scene = root.nativeScene as
+				| {
+						pick?: (
+							x: number,
+							y: number
+						) => {
+							hit?: boolean;
+							pickedMesh?: unknown;
+							pickedPoint?: { x: number; y: number; z: number };
+							distance?: number;
+						} | null;
+				  }
+				| undefined;
+			if (!scene || typeof scene.pick !== 'function') return null;
+
+			const pixelX = ((normX + 1) / 2) * width;
+			const pixelY = ((1 - normY) / 2) * height;
+			const result = scene.pick(pixelX, pixelY);
+			if (!result?.hit || !result.pickedMesh) return null;
+
+			const matched = nodes.find((n) => n.nativeHandle === result.pickedMesh);
+			if (!matched) return null;
+
+			return {
+				node: matched,
+				point: result.pickedPoint
+					? [result.pickedPoint.x, result.pickedPoint.y, result.pickedPoint.z]
+					: (matched.props.position ?? [0, 0, 0]),
+				normal: [0, 0, 1],
+				distance: Number((result.distance ?? 1).toFixed(2)),
+				layer: '3d'
+			};
 		}
 	});
 }

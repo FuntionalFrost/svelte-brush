@@ -24,6 +24,8 @@ export interface PixiRuntimeNamespace {
 	Sprite?: new (options?: Record<string, unknown>) => object;
 	Graphics?: new () => object;
 	Text?: new (options?: Record<string, unknown>) => object;
+	Shader?: { from?: (options: Record<string, unknown>) => object };
+	Assets?: { load?: (url: string) => Promise<unknown> };
 	[key: string]: unknown;
 }
 
@@ -157,7 +159,7 @@ await app.init({
 					obj = new rt.Text({ text: descriptor.props.text ?? descriptor.name });
 				} else if (descriptor.type === 'sprite' && rt.Graphics) {
 					obj = new rt.Graphics();
-				} else if (rt.Sprite && descriptor.type === 'sprite') {
+				} else if (rt.Sprite && (descriptor.type === 'sprite' || descriptor.type === 'asset')) {
 					obj = new rt.Sprite();
 				} else if (rt.Container) {
 					obj = new rt.Container();
@@ -165,6 +167,20 @@ await app.init({
 
 				if (obj) {
 					applyPixiTransform(obj, descriptor.props);
+					if (descriptor.props.shader && rt.Shader?.from) {
+						(obj as Record<string, unknown>).shader = rt.Shader.from(
+							createPixiDualShader(descriptor.props.shader)
+						);
+					}
+					if (
+						descriptor.type === 'asset' &&
+						(descriptor.props.assetKind === 'spritesheet' ||
+							descriptor.props.assetKind === 'texture') &&
+						descriptor.props.assetUrl &&
+						rt.Assets?.load
+					) {
+						void rt.Assets.load(descriptor.props.assetUrl).catch(() => undefined);
+					}
 					stage.addChild(obj);
 					return obj;
 				}

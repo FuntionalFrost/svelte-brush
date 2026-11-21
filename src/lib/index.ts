@@ -19,6 +19,8 @@ export { default as Mesh } from './components/Mesh.svelte';
 export type { MeshProps } from './components/Mesh.svelte';
 export { default as RigidBody } from './components/RigidBody.svelte';
 export type { RigidBodyProps } from './components/RigidBody.svelte';
+export { default as Joint } from './components/Joint.svelte';
+export type { JointProps } from './components/Joint.svelte';
 export { default as Text } from './components/Text.svelte';
 export type { TextProps } from './components/Text.svelte';
 export { default as Asset } from './components/Asset.svelte';

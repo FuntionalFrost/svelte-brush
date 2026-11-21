@@ -33,6 +33,7 @@
 		Group,
 		HOLOGRAM_SHADER,
 		Inspector,
+		Joint,
 		Layer,
 		Light,
 		Mesh,
@@ -711,6 +712,14 @@ ${closeScriptTag}
 				buoyancy={0}
 				color="#64748b"
 				oncollide={handleRigidBodyCollide}
+			/>
+			<Joint
+				bodyA="Elastic Sphere"
+				bodyB="Buoyant Crate"
+				type="distance"
+				restLength={1.9}
+				stiffness={10}
+				enabled={tetherEnabled}
 			/>
 			{#each satellites as sat (sat.id)}
 				<RigidBody

@@ -179,6 +179,195 @@ describe('PhysicsWorld', () => {
 		expect(bodyA.props.physics!.velocity![0]).toBeLessThan(0);
 		expect(bodyB.props.physics!.velocity![0]).toBeGreaterThan(0);
 	});
+
+	it('resolves box-box, sphere-box, and cylinder-cylinder narrowphase with rotational torque', () => {
+		const world = new PhysicsWorld();
+		world.configure({ gravity: [0, 0, 0], fluidEnabled: false, restitution: 0.85 });
+
+		// 1. Box vs Box
+		const boxA: SceneNodeDescriptor = {
+			id: 'box-a',
+			type: 'rigidbody',
+			name: 'BoxA',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'box',
+				position: [-0.65, 0, 0],
+				scale: 1,
+				physics: { enabled: true, collider: 'box', velocity: [4, 0, 0], angularVelocity: [0, 0, 0] }
+			}
+		};
+		const boxB: SceneNodeDescriptor = {
+			id: 'box-b',
+			type: 'rigidbody',
+			name: 'BoxB',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'box',
+				position: [0.65, 0, 0],
+				scale: 1,
+				physics: {
+					enabled: true,
+					collider: 'box',
+					velocity: [-4, 0, 0],
+					angularVelocity: [0, 0, 0]
+				}
+			}
+		};
+		world.step([boxA, boxB], 0.016, 0.1);
+		expect(boxA.props.physics!.velocity![0]).toBeLessThan(0);
+		expect(boxB.props.physics!.velocity![0]).toBeGreaterThan(0);
+
+		// 2. Sphere vs Box (off-axis impact induces rotational spin via tangential friction)
+		const sph: SceneNodeDescriptor = {
+			id: 'sph-1',
+			type: 'rigidbody',
+			name: 'Sphere1',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'sphere',
+				position: [-1.1, 0.25, 0],
+				scale: 0.8,
+				physics: {
+					enabled: true,
+					collider: 'sphere',
+					velocity: [3.5, 1.2, 0],
+					angularVelocity: [0, 0, 0]
+				}
+			}
+		};
+		const crate: SceneNodeDescriptor = {
+			id: 'crate-1',
+			type: 'rigidbody',
+			name: 'Crate1',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'box',
+				position: [0, 0, 0],
+				scale: 1,
+				physics: { enabled: true, collider: 'box', bodyType: 'fixed' }
+			}
+		};
+		world.step([sph, crate], 0.016, 0.2);
+		expect(sph.props.physics!.velocity![0]).toBeLessThan(0);
+		expect(Math.hypot(...sph.props.physics!.angularVelocity!)).toBeGreaterThan(0);
+
+		// 3. Cylinder vs Cylinder vertical cap collision
+		const cylTop: SceneNodeDescriptor = {
+			id: 'cyl-top',
+			type: 'rigidbody',
+			name: 'CylTop',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'cylinder',
+				position: [0, 1.4, 0],
+				scale: 1,
+				physics: { enabled: true, collider: 'cylinder', velocity: [0, -3, 0] }
+			}
+		};
+		const cylBot: SceneNodeDescriptor = {
+			id: 'cyl-bot',
+			type: 'rigidbody',
+			name: 'CylBot',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'cylinder',
+				position: [0, 0, 0],
+				scale: 1,
+				physics: { enabled: true, collider: 'cylinder', bodyType: 'fixed' }
+			}
+		};
+		world.step([cylTop, cylBot], 0.016, 0.3);
+		expect(cylTop.props.physics!.velocity![1]).toBeGreaterThan(0);
+	});
+
+	it('solves multi-body distance/ball-socket joints and delegates to pluggable PhysicsBackend', () => {
+		const world = new PhysicsWorld();
+		world.configure({ gravity: [0, 0, 0], fluidEnabled: false });
+
+		const bodyA: SceneNodeDescriptor = {
+			id: 'j-a',
+			type: 'rigidbody',
+			name: 'JointBodyA',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'sphere',
+				position: [-2, 0, 0],
+				scale: 0.5,
+				physics: { enabled: true, velocity: [0, 0, 0] }
+			}
+		};
+		const bodyB: SceneNodeDescriptor = {
+			id: 'j-b',
+			type: 'rigidbody',
+			name: 'JointBodyB',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'sphere',
+				position: [2, 0, 0],
+				scale: 0.5,
+				physics: { enabled: true, velocity: [0, 0, 0] }
+			}
+		};
+
+		const jId = world.addJoint({
+			type: 'distance',
+			bodyA: 'JointBodyA',
+			bodyB: 'JointBodyB',
+			restLength: 1.5,
+			stiffness: 40
+		});
+		world.step([bodyA, bodyB], 0.02, 0.1);
+		expect(bodyA.props.physics!.velocity![0]).toBeGreaterThan(0);
+		expect(bodyB.props.physics!.velocity![0]).toBeLessThan(0);
+
+		world.removeJoint(jId);
+		expect(world.joints).toHaveLength(0);
+
+		// Pluggable external WASM backend delegation
+		const stepSpy = vi.fn();
+		const impulseSpy = vi.fn();
+		const disposeSpy = vi.fn();
+		world.setBackend({
+			id: 'rapier-wasm',
+			step: stepSpy,
+			applyImpulseAll: impulseSpy,
+			dispose: disposeSpy
+		});
+		expect(world.activeBackendId).toBe('rapier-wasm');
+		world.step([bodyA], 0.016, 0.2);
+		world.applyImpulseAll([bodyA], 4.2);
+		expect(stepSpy).toHaveBeenCalledOnce();
+		expect(impulseSpy).toHaveBeenCalledWith([bodyA], 4.2);
+
+		world.setBackend(null);
+		expect(disposeSpy).toHaveBeenCalledOnce();
+		expect(world.activeBackendId).toBe('ussg-builtin');
+	});
 });
 
 describe('ResourceRegistry & FrameScheduler', () => {
@@ -422,6 +611,169 @@ describe('Native Engine Runtimes & Hardware WebGPU Compute', () => {
 
 		runner.destroy();
 		expect(destroyBuffer).toHaveBeenCalledTimes(2);
+	});
+
+	it('compiles native shaders, triggers GLTF/Assets loaders, and runs native raycasting', async () => {
+		const shadersStore: Record<string, string> = {};
+		const importMeshSpy = vi.fn(async () => ({ meshes: [] }));
+		const babylonPickResult = { hit: true, pickedMesh: null as unknown, distance: 3.4 };
+
+		const mockBabylon: BabylonRuntimeNamespace = {
+			WebGPUEngine: Object.assign(
+				class {
+					async initAsync() {}
+					dispose = vi.fn();
+				},
+				{ IsSupportedAsync: Promise.resolve(true) }
+			),
+			Scene: class {
+				render = vi.fn();
+				dispose = vi.fn();
+				pick = () => babylonPickResult;
+			},
+			Effect: { ShadersStore: shadersStore },
+			ShaderMaterial: class {
+				dispose = vi.fn();
+			},
+			SceneLoader: { ImportMeshAsync: importMeshSpy },
+			MeshBuilder: {
+				CreateIcoSphere(name) {
+					return { name, position: { x: 0, y: 0, z: 0 }, dispose: vi.fn() };
+				}
+			}
+		};
+
+		const bAdapter = createBabylonAdapter({ runtime: mockBabylon });
+		const bRoot = await bAdapter.createRoot(createMockCanvas(), { backend: 'webgpu' });
+		const bAsset: SceneNodeDescriptor = {
+			id: 'b-asset',
+			type: 'asset',
+			name: 'ReactorGLB',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'icosahedron',
+				assetKind: 'gltf',
+				assetUrl: '/assets/models/core-reactor.glb',
+				shader: HOLOGRAM_SHADER
+			}
+		};
+		bAsset.nativeHandle = bAdapter.createNode(bRoot, bAsset);
+		babylonPickResult.pickedMesh = bAsset.nativeHandle;
+
+		expect(shadersStore['HologramScanlineFragmentShader']).toBe(HOLOGRAM_SHADER.wgsl);
+		expect(importMeshSpy).toHaveBeenCalledWith(
+			'',
+			'/assets/models/',
+			'core-reactor.glb',
+			bRoot.nativeScene
+		);
+		const bHit = bAdapter.raycast(bRoot, [bAsset], 0, 0, 800, 600);
+		expect(bHit?.node.id).toBe('b-asset');
+		expect(bHit?.distance).toBe(3.4);
+		bAdapter.destroyRoot(bRoot);
+
+		// Pixi native Shader.from + Assets.load
+		const shaderFromSpy = vi.fn(() => ({ compiled: true }));
+		const assetsLoadSpy = vi.fn(async () => ({}));
+		const pAdapter = createPixiAdapter({
+			runtime: {
+				Application: class {
+					stage = { addChild: vi.fn() };
+					async init() {}
+				},
+				Sprite: class {},
+				Shader: { from: shaderFromSpy },
+				Assets: { load: assetsLoadSpy }
+			}
+		});
+		const pRoot = await pAdapter.createRoot(createMockCanvas(), { backend: 'webgpu' });
+		pAdapter.createNode(pRoot, {
+			id: 'p-asset',
+			type: 'asset',
+			name: 'Atlas',
+			engine: 'pixi',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				assetKind: 'spritesheet',
+				assetUrl: '/assets/hud/controls-v8.json',
+				shader: HOLOGRAM_SHADER
+			}
+		});
+		expect(shaderFromSpy).toHaveBeenCalledOnce();
+		expect(assetsLoadSpy).toHaveBeenCalledWith('/assets/hud/controls-v8.json');
+
+		// Three.js ShaderMaterial, GLTFLoader, and Raycaster
+		const gltfLoadSpy = vi.fn(async () => ({ scene: {} }));
+		let threeMeshHandle: unknown = null;
+		const tAdapter = createThreeAdapter({
+			runtime: {
+				WebGPURenderer: class {
+					async init() {}
+				},
+				Scene: class {
+					children: unknown[] = [];
+					add(o: unknown) {
+						this.children.push(o);
+					}
+				},
+				IcosahedronGeometry: class {},
+				ShaderMaterial: class {},
+				PerspectiveCamera: class {},
+				Mesh: class {
+					position = { set: vi.fn() };
+					rotation = { set: vi.fn() };
+					scale = { set: vi.fn() };
+				},
+				Vector2: class {},
+				Raycaster: class {
+					setFromCamera = vi.fn();
+					intersectObjects = () => [{ object: threeMeshHandle, distance: 2.75 }];
+				},
+				GLTFLoader: class {
+					loadAsync = gltfLoadSpy;
+				}
+			}
+		});
+		const tRoot = await tAdapter.createRoot(createMockCanvas(), { backend: 'webgpu' });
+		const tCam: SceneNodeDescriptor = {
+			id: 't-cam',
+			type: 'camera',
+			name: 'MainCam',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { fov: 48 }
+		};
+		tCam.nativeHandle = tAdapter.createNode(tRoot, tCam);
+		const tAsset: SceneNodeDescriptor = {
+			id: 't-asset',
+			type: 'asset',
+			name: 'ThreeGLB',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'icosahedron',
+				assetKind: 'gltf',
+				assetUrl: '/assets/models/core-reactor.glb',
+				shader: HOLOGRAM_SHADER
+			}
+		};
+		tAsset.nativeHandle = tAdapter.createNode(tRoot, tAsset);
+		threeMeshHandle = tAsset.nativeHandle;
+		expect(gltfLoadSpy).toHaveBeenCalledWith('/assets/models/core-reactor.glb');
+
+		const tHit = tAdapter.raycast(tRoot, [tCam, tAsset], 0, 0, 800, 600);
+		expect(tHit?.node.id).toBe('t-asset');
+		expect(tHit?.distance).toBe(2.75);
+		tAdapter.destroyRoot(tRoot);
 	});
 });
 

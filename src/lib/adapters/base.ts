@@ -38,6 +38,14 @@ export interface EngineAdapterConfig {
 		value: unknown
 	) => void;
 	onRenderFrame?: (root: AdapterRootHandle, nodes: SceneNodeDescriptor[], elapsed: number) => void;
+	onRaycast?: (
+		root: AdapterRootHandle,
+		nodes: SceneNodeDescriptor[],
+		normX: number,
+		normY: number,
+		width: number,
+		height: number
+	) => RaycastHit | null;
 }
 
 const ROOT_CONTEXT_MAP = new WeakMap<AdapterRootHandle, CanvasRenderContextState>();
@@ -238,14 +246,20 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 			height: number
 		): RaycastHit | null {
 			const state = ROOT_CONTEXT_MAP.get(root);
+			const allNodes = Array.from(nodes);
 			const pixelX = ((normX + 1) / 2) * width;
 			const pixelY = ((1 - normY) / 2) * height;
 
-			const hit2D = raycast2DSprites(nodes, pixelX, pixelY, width, height);
+			const hit2D = raycast2DSprites(allNodes, pixelX, pixelY, width, height);
 			if (hit2D) return hit2D;
 
+			if (config.onRaycast) {
+				const nativeHit = config.onRaycast(root, allNodes, normX, normY, width, height);
+				if (nativeHit) return nativeHit;
+			}
+
 			if (!state) return null;
-			return raycast3DMeshes(nodes, pixelX, pixelY, width, height, state.orbit, elapsedTracker);
+			return raycast3DMeshes(allNodes, pixelX, pixelY, width, height, state.orbit, elapsedTracker);
 		},
 
 		resize(root: AdapterRootHandle, width: number, height: number, dpr: number): void {

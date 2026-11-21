@@ -15,6 +15,35 @@ export type CameraKind = 'perspective' | 'orthographic' | 'orbit';
 export type ComputeMode = 'boids' | 'vortex' | 'galaxy' | 'wave';
 export type RigidBodyType = 'dynamic' | 'kinematic' | 'fixed';
 export type ColliderKind = 'sphere' | 'box' | 'cylinder' | 'hull';
+export type JointKind = 'distance' | 'ball-socket' | 'hinge';
+
+export interface PhysicsJointConfig {
+	id: string;
+	type: JointKind;
+	/** Node ID or node name of body A */
+	bodyA: string;
+	/** Node ID or node name of body B */
+	bodyB: string;
+	anchorA?: Vec3;
+	anchorB?: Vec3;
+	restLength?: number;
+	stiffness?: number;
+	damping?: number;
+	axis?: Vec3;
+}
+
+export interface PhysicsBackend {
+	readonly id: string;
+	init?(): Promise<void>;
+	step(
+		nodes: SceneNodeDescriptor[],
+		joints: PhysicsJointConfig[],
+		dt: number,
+		elapsed: number
+	): void;
+	applyImpulseAll?(nodes: Iterable<SceneNodeDescriptor>, strength?: number): void;
+	dispose?(): void;
+}
 
 export interface CollisionEvent {
 	id: string;
@@ -39,6 +68,7 @@ export interface PhysicsWorldConfig {
 	fluidWaveAmplitude: number;
 	fluidDrag: number;
 	floorY: number;
+	backend?: PhysicsBackend | null;
 }
 
 export interface PhysicsBodyProps {
