@@ -190,7 +190,8 @@
 					enabled: controller.physics.enabled && controller.physics.fluidEnabled,
 					fluidLevel: controller.physics.fluidLevel,
 					fluidWaveAmplitude: controller.physics.fluidWaveAmplitude
-				}
+				},
+				joints: controller.physics.joints
 			});
 
 			const pass1 = controller.adapter.renderPass(root, allNodes, dt, elapsed, {

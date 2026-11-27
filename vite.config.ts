@@ -22,7 +22,10 @@ export default defineConfig({
 			compilerOptions: {
 				runes: true
 			},
-			adapter: adapter()
+			adapter: adapter(),
+			prerender: {
+				entries: ['*', '/sitemap.xml', '/robots.txt', '/llms.txt', '/site.webmanifest']
+			}
 		})
 	]
 });

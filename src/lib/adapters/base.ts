@@ -11,6 +11,7 @@ import type {
 	AdapterRootHandle,
 	BackendPreference,
 	EngineId,
+	PhysicsJointConfig,
 	RaycastHit,
 	RenderAdapter,
 	RenderPassStats,
@@ -61,6 +62,7 @@ export function syncRootInteractiveState(
 		selectedNodeId?: string | null;
 		orbit?: Partial<CanvasRenderContextState['orbit']>;
 		fluidOverlay?: FluidOverlayState;
+		joints?: PhysicsJointConfig[];
 	}
 ): void {
 	const state = ROOT_CONTEXT_MAP.get(root);
@@ -72,6 +74,9 @@ export function syncRootInteractiveState(
 	}
 	if (patch.fluidOverlay !== undefined) {
 		state.fluidOverlay = patch.fluidOverlay;
+	}
+	if (patch.joints !== undefined) {
+		state.joints = patch.joints;
 	}
 }
 

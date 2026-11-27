@@ -1,13 +1,25 @@
 import { createYaxaHook } from 'yaxa-svelte/seo';
-import { siteConfig } from './site.config.js';
+import { siteConfig, sitemapRoutes } from './site.config.js';
 
-export const handle = createYaxaHook({
+const PRERENDERED_SEO_ROUTES = new Set([
+	'/sitemap.xml',
+	'/robots.txt',
+	'/llms.txt',
+	'/site.webmanifest'
+]);
+
+const yaxaHandle = createYaxaHook({
 	config: siteConfig,
 	sitemap: {
 		config: siteConfig,
-		staticRoutes: [
-			{ loc: '/', priority: 1.0, changefreq: 'weekly' },
-			{ loc: '/docs', priority: 0.9, changefreq: 'weekly' }
-		]
+		staticRoutes: sitemapRoutes
 	}
 });
+
+export const handle: typeof yaxaHandle = ({ event, resolve }) => {
+	// Let explicit prerendered +server.ts endpoints handle themselves so SvelteKit tracks route IDs
+	if (event.route?.id && PRERENDERED_SEO_ROUTES.has(event.route.id)) {
+		return resolve(event);
+	}
+	return yaxaHandle({ event, resolve });
+};

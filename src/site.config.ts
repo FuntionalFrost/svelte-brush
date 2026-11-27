@@ -54,3 +54,8 @@ export const siteConfig = defineSiteConfig({
 		npm: 'https://www.npmjs.com/package/svelte-brush'
 	}
 });
+
+export const sitemapRoutes = [
+	{ loc: '/', priority: 1.0, changefreq: 'weekly' as const },
+	{ loc: '/docs', priority: 0.9, changefreq: 'weekly' as const }
+];

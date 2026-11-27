@@ -2,6 +2,7 @@ import type {
 	ComputeMode,
 	EngineId,
 	GeometryKind,
+	PhysicsJointConfig,
 	RaycastHit,
 	RenderPassStats,
 	ResolvedBackend,
@@ -47,6 +48,7 @@ export interface CanvasRenderContextState {
 	backend: ResolvedBackend;
 	engineId: EngineId;
 	fluidOverlay?: FluidOverlayState;
+	joints?: PhysicsJointConfig[];
 }
 
 const GEOMETRY_CACHE = new Map<GeometryKind, GeometryData>();
@@ -774,6 +776,84 @@ export function renderUnifiedScene(
 					ctx.stroke();
 					ctx.restore();
 				}
+			}
+		}
+
+		// Multi-body <Joint> connector visualization (distance, ball-socket, hinge)
+		if (state.joints && state.joints.length > 0) {
+			const nodeByIdOrName: Record<string, SceneNodeDescriptor> = {};
+			for (const n of allNodes) {
+				nodeByIdOrName[n.id] = n;
+				if (n.name) nodeByIdOrName[n.name] = n;
+			}
+
+			for (const j of state.joints) {
+				const nodeA = nodeByIdOrName[j.bodyA];
+				const nodeB = nodeByIdOrName[j.bodyB];
+				const pA = nodeA?.props.position;
+				const pB = nodeB?.props.position;
+				if (!pA || !pB || nodeA.props.visible === false || nodeB.props.visible === false) continue;
+
+				const aA = j.anchorA ?? [0, 0, 0];
+				const aB = j.anchorB ?? [0, 0, 0];
+				const ptA = projectToScreen(
+					[pA[0] + aA[0], pA[1] + aA[1], pA[2] + aA[2]],
+					orbit,
+					width,
+					height,
+					cameraFov
+				);
+				const ptB = projectToScreen(
+					[pB[0] + aB[0], pB[1] + aB[1], pB[2] + aB[2]],
+					orbit,
+					width,
+					height,
+					cameraFov
+				);
+				if (!ptA || !ptB) continue;
+
+				const strokeColor =
+					j.type === 'distance'
+						? 'rgba(52, 211, 153, 0.92)'
+						: j.type === 'ball-socket'
+							? 'rgba(192, 132, 252, 0.92)'
+							: 'rgba(56, 189, 248, 0.92)';
+				const dotColor =
+					j.type === 'distance' ? '#34d399' : j.type === 'ball-socket' ? '#c084fc' : '#38bdf8';
+				const badgeLabel =
+					j.type === 'distance' ? 'DIST' : j.type === 'ball-socket' ? 'BALL' : 'HINGE';
+
+				ctx.save();
+				ctx.strokeStyle = strokeColor;
+				ctx.lineWidth = 1.8;
+				ctx.setLineDash(j.type === 'distance' ? [5, 4] : []);
+				ctx.beginPath();
+				ctx.moveTo(ptA.x, ptA.y);
+				ctx.lineTo(ptB.x, ptB.y);
+				ctx.stroke();
+				ctx.setLineDash([]);
+
+				ctx.fillStyle = dotColor;
+				ctx.beginPath();
+				ctx.arc(ptA.x, ptA.y, 3.5, 0, Math.PI * 2);
+				ctx.arc(ptB.x, ptB.y, 3.5, 0, Math.PI * 2);
+				ctx.fill();
+
+				const midX = (ptA.x + ptB.x) * 0.5;
+				const midY = (ptA.y + ptB.y) * 0.5;
+				ctx.font = '600 9px ui-monospace, SFMono-Regular, monospace';
+				const textW = ctx.measureText(badgeLabel).width + 8;
+				ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+				ctx.fillRect(midX - textW * 0.5, midY - 8, textW, 15);
+				ctx.strokeStyle = strokeColor;
+				ctx.lineWidth = 1;
+				ctx.strokeRect(midX - textW * 0.5, midY - 8, textW, 15);
+				ctx.fillStyle = dotColor;
+				ctx.textAlign = 'center';
+				ctx.textBaseline = 'middle';
+				ctx.fillText(badgeLabel, midX, midY);
+				ctx.restore();
+				drawCalls += 1;
 			}
 		}
 

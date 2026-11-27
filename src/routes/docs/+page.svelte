@@ -9,7 +9,7 @@ pnpm add -D @babylonjs/core pixi.js three`;
 
 	const nativeBridgeCode = `${'<'}script lang="ts">
   import * as BABYLON from '@babylonjs/core';
-  import { Stage, Group, Mesh, RigidBody, Text, Asset, createBabylonAdapter } from 'svelte-brush';
+  import { Stage, Group, Mesh, RigidBody, Joint, Text, Asset, createBabylonAdapter } from 'svelte-brush';
 
   const babylon = createBabylonAdapter({ runtime: BABYLON });
 ${closeScript}
@@ -23,13 +23,15 @@ ${closeScript}
   </Group>
 
   <RigidBody
+    id="buoy-a"
     bodyType="dynamic"
     collider="sphere"
     buoyancy={1.4}
     restitution={0.88}
-    tetherTarget={[0.8, 2.0, -0.8]}
-    tetherStiffness={18}
+    position={[-1.1, 0.6, 0]}
   />
+  <RigidBody id="buoy-b" bodyType="dynamic" collider="box" position={[1.1, 0.9, 0]} />
+  <Joint bodyA="buoy-a" bodyB="buoy-b" type="distance" restLength={2.1} stiffness={24} />
 </Stage>`;
 
 	const kitLoaderCode = `// src/routes/+page.ts
@@ -57,7 +59,7 @@ export const load: PageLoad = async ({ fetch }) => {
 		},
 		{
 			pkg: 'svelte-brush/core',
-			desc: 'RenderAdapter contract, StageController context, ResourceRegistry, FrameScheduler, PhysicsWorld, WebGPUComputeRunner.'
+			desc: 'RenderAdapter, StageController, ResourceRegistry, FrameScheduler, PhysicsWorld, PhysicsBackend interface, WebGPUComputeRunner.'
 		},
 		{
 			pkg: 'svelte-brush/babylon',
@@ -94,9 +96,16 @@ export const load: PageLoad = async ({ fetch }) => {
 		{
 			name: '<RigidBody>',
 			props:
-				'bodyType, collider, velocity, restitution, buoyancy, tetherTarget, tetherStiffness, oncollide',
+				'bodyType, collider ("sphere" | "box" | "cylinder"), velocity, angularVelocity, restitution, friction, buoyancy, tetherTarget, tetherStiffness, oncollide',
 			notes:
-				'2-substep solver supporting dynamic/kinematic/fixed bodies, Hookean springs, Archimedes wave tank buoyancy, and collisions.'
+				'2-substep solver with shape-specific narrowphase collisions, rotational inertia, Coulomb friction spin, Hookean springs, and Archimedes wave tank buoyancy.'
+		},
+		{
+			name: '<Joint>',
+			props:
+				'bodyA, bodyB, type ("distance" | "ball-socket" | "hinge"), anchorA, anchorB, restLength, stiffness, damping, axis',
+			notes:
+				'Connects two RigidBody nodes by ID or name with impulse-damped distance, ball-socket, or angular hinge constraints and live canvas connector overlays.'
 		},
 		{
 			name: '<Text> & <Asset>',
@@ -139,7 +148,7 @@ export const load: PageLoad = async ({ fetch }) => {
 		},
 		{
 			name: 'usePhysics()',
-			desc: 'Accesses the reactive PhysicsWorld (`restitution`, `fluidDensity`, `fluidLevel`, `collisionCount`, `applyImpulseAll`).'
+			desc: 'Accesses the reactive PhysicsWorld (`restitution`, `fluidDensity`, `fluidLevel`, `joints`, `setBackend(PhysicsBackend)`, `applyImpulseAll`).'
 		},
 		{
 			name: 'useCompute(opts)',
@@ -236,6 +245,45 @@ export const load: PageLoad = async ({ fetch }) => {
 						<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">{h.desc}</p>
 					</Card>
 				{/each}
+			</div>
+		</div>
+
+		<div class="mt-10">
+			<h2 class="mb-4 text-xl font-bold">Native Engine Bridge Hooks</h2>
+			<div class="grid gap-4 md:grid-cols-3">
+				<Card variant="outline" padding="sm">
+					<div class="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
+						Custom WGSL / GLSL Shaders
+					</div>
+					<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+						Passes <code>shader</code> descriptors on
+						<code>&lt;Mesh shader=&#123;...&#125; /&gt;</code>
+						to Babylon <code>ShaderMaterial</code>, Three <code>ShaderMaterial</code>, and Pixi dual
+						WGSL/GLSL shaders.
+					</p>
+				</Card>
+				<Card variant="outline" padding="sm">
+					<div class="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
+						Live GLTF &amp; Asset Loading
+					</div>
+					<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+						Routes <code>&lt;Asset kind="gltf" /&gt;</code> into Babylon
+						<code>SceneLoader.ImportMeshAsync</code>, Three <code>GLTFLoader</code>, and Pixi
+						<code>Assets.load</code> with fallback placeholders until hydrated.
+					</p>
+				</Card>
+				<Card variant="outline" padding="sm">
+					<div class="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
+						Native Raycast &amp; PhysicsBackend
+					</div>
+					<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+						Delegates pointer picking via <code>adapter.raycast()</code> to Babylon
+						<code>scene.pick</code>
+						and Three
+						<code>Raycaster</code>, and swaps TS physics for WASM engines via
+						<code>physics.setBackend(PhysicsBackend)</code>.
+					</p>
+				</Card>
 			</div>
 		</div>
 	</Container>

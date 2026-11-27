@@ -4,11 +4,11 @@
 
 ## Why USSG?
 
-- **Renderer-Agnostic Scene Graph**: Write `<Stage>`, `<Group>`, `<Camera>`, `<Light>`, `<Mesh>`, `<RigidBody>`, `<Text>`, `<Asset>`, `<Compute>`, and `<Inspector>` once and swap between `babylonAdapter`, `pixiAdapter`, and `threeAdapter`.
+- **Renderer-Agnostic Scene Graph**: Write `<Stage>`, `<Group>`, `<Camera>`, `<Light>`, `<Mesh>`, `<RigidBody>`, `<Joint>`, `<Text>`, `<Asset>`, `<Compute>`, and `<Inspector>` once and swap between `babylonAdapter`, `pixiAdapter`, and `threeAdapter`.
 - **WebGPU-First + Automatic WebGL2 Fallback**: Handles asynchronous `navigator.gpu` / `WebGPUEngine` / `WebGPURenderer` initialization cleanly with reactive `sceneReady` guards, fallback snippets, and hardware `GPUComputePipeline` dispatch via `WebGPUComputeRunner`.
 - **Hybrid 2D HUD + 3D World**: Layer PixiJS v8 2D vector HUD panels as Pass 2 over a 3D Babylon or Three stage sharing the same `GPUDevice`, blocking 3D raycasts automatically behind 2D sprites.
-- **Layer 1 Dynamic Proxies (`<Babylon.*>`, `<Pixi.*>`, `<Three.*>`)**: Solves the Babylon.js constructor scene injection problem automatically via `injectBabylonScene()`.
-- **Runes-Driven RigidBody Physics (`PhysicsWorld`)**: Built-in 2-substep solver for dynamic/kinematic/fixed rigid bodies, elastic restitution bounces, 3D Hookean spring tethers, Archimedes wave-tank buoyancy, and narrowphase collisions.
+- **Layer 1 Dynamic Proxies (`<Babylon.*>`, `<Pixi.*>`, `<Three.*>`)**: Solves the Babylon.js constructor scene injection problem automatically via `injectBabylonScene()`, plus real `ShaderMaterial`, `SceneLoader`/`GLTFLoader`, and `raycast` runtime hooks when peered engines are passed to `create*Adapter({ runtime })`.
+- **Runes-Driven RigidBody Physics (`PhysicsWorld`) + Pluggable WASM `PhysicsBackend`**: Built-in 2-substep solver for dynamic/kinematic/fixed rigid bodies, Box/Cylinder/Sphere narrowphase collisions, rotational inertia & Coulomb friction, multi-body `<Joint>` constraints (`distance`, `ball-socket`, `hinge`), Hookean spring tethers, Archimedes wave-tank buoyancy, and `physics.setBackend(...)` for external engines like Rapier or Havok.
 - **Zero-Leak HMR Disposal**: Deterministic `ResourceRegistry` tied to Svelte 5 `$effect` teardown disposes GPU handles without destroying the root canvas across HMR reloads.
 - **SvelteKit-Native Asset Pipeline**: `preloadSceneAssets()`, `createAssetStore()` with live `fetch` + `ReadableStream` byte progress and GLB/HDRI/Spritesheet/WGSL payload inspection, plus `serializeSceneForSSR()` without disabling SSR.
 - **Zero Runtime UI Dependencies**: Self-contained `<Inspector />` overlay compiled to `dist/` via `@sveltejs/package`, with optional peer dependencies for `@babylonjs/core`, `pixi.js`, and `three`.
@@ -19,7 +19,8 @@
 ┌────────────────────────────────────────────────────────────────────┐
 │  Layer 2: Cross-Engine Semantic Primitives                         │
 │  <Stage>, <Group>, <Layer>, <Camera>, <Light>, <Mesh>,             │
-│  <RigidBody>, <Text>, <Asset>, <Sprite>, <Compute>, <Inspector>    │
+│  <RigidBody>, <Joint>, <Text>, <Asset>, <Sprite>, <Compute>,       │
+│  <Inspector>                                                       │
 └─────────────────────────────────┬──────────────────────────────────┘
                                   │ RenderAdapter
         ┌─────────────────────────┼─────────────────────────┐
@@ -53,6 +54,7 @@ pnpm add -D @babylonjs/core pixi.js three
 		Group,
 		Mesh,
 		RigidBody,
+		Joint,
 		Text,
 		Asset,
 		Inspector,
@@ -81,14 +83,22 @@ pnpm add -D @babylonjs/core pixi.js three
 	</Group>
 
 	<RigidBody
+		id="buoy-a"
 		name="Buoyant Sphere"
 		bodyType="dynamic"
 		collider="sphere"
 		buoyancy={1.4}
 		restitution={0.88}
-		tetherTarget={[0.8, 2.0, -0.8]}
-		tetherStiffness={18}
+		position={[-0.9, 0.8, 0]}
 	/>
+	<RigidBody
+		id="buoy-b"
+		name="Coupled Crate"
+		bodyType="dynamic"
+		collider="box"
+		position={[0.9, 1.0, 0]}
+	/>
+	<Joint bodyA="buoy-a" bodyB="buoy-b" type="distance" restLength={1.8} stiffness={24} />
 
 	<Inspector />
 </Stage>
@@ -108,6 +118,12 @@ export const babylon = createBabylonAdapter({ runtime: BABYLON });
 export const pixi = createPixiAdapter({ runtime: PIXI });
 export const three = createThreeAdapter({ runtime: THREE });
 ```
+
+Each adapter accepts an optional `runtime` module and automatically hooks `<Mesh shader={...} />`, `<Asset kind="gltf" />`, and `adapter.raycast()` into native `ShaderMaterial`, `SceneLoader` / `GLTFLoader`, and `scene.pick` / `Raycaster` calls when running in a live engine runtime. Custom WASM physics solvers (such as Rapier or Havok) can also be attached via `usePhysics().setBackend(backend)` (`PhysicsBackend`).
+
+### Static Showcase & SEO Routes (`yaxa-svelte`)
+
+The showcase app uses `@sveltejs/adapter-static` (`build/`). Shared routes exported from `src/site.config.ts` (`sitemapRoutes`) power both `src/hooks.server.ts` (`createYaxaHook`) during dev/SSR and prerendered `+server.ts` routes (`/sitemap.xml`, `/robots.txt`, `/llms.txt`, `/site.webmanifest`) generated directly into `build/`.
 
 ### SvelteKit Asset Preloading (`+page.ts`)
 
