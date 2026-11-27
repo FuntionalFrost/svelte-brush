@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, type Plugin } from 'vite';
+import { yaxa } from 'yaxa-svelte/vite';
 
 const yaxaCssShim = (): Plugin => ({
 	name: 'yaxa-css-theme-shim',
@@ -26,6 +27,7 @@ export default defineConfig({
 			prerender: {
 				entries: ['*', '/sitemap.xml', '/robots.txt', '/llms.txt', '/site.webmanifest']
 			}
-		})
+		}),
+		yaxa()
 	]
 });

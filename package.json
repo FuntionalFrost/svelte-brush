@@ -109,6 +109,6 @@
 		"typescript-eslint": "^8.60.1",
 		"vite": "^8.3.0",
 		"vitest": "^5.1.0",
-		"yaxa-svelte": "^2.10.1"
+		"yaxa-svelte": "^2.12.0"
 	}
 }
