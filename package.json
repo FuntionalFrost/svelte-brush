@@ -2,6 +2,7 @@
 	"name": "svelte-brush",
 	"version": "0.1.0",
 	"description": "Universal Svelte Scene Graph (USSG) — unified, WebGPU-first, renderer-agnostic declarative 2D + 3D graphics library for Svelte 5 & SvelteKit 3 across Babylon.js 9.0+, PixiJS v8.23+, and Three.js.",
+	"homepage": "https://svelte-brush.pages.dev",
 	"license": "MIT",
 	"repository": {
 		"type": "git",

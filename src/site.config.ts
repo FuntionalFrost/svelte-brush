@@ -5,7 +5,7 @@ export const siteConfig = defineSiteConfig({
 	title: 'svelte-brush (USSG) — Universal Svelte Scene Graph',
 	description:
 		'WebGPU-first, renderer-agnostic declarative 2D + 3D graphics engine for Svelte 5 & SvelteKit 3 across Babylon.js 9.0+, PixiJS v8.23+, and Three.js.',
-	url: 'https://svelte-brush.dev',
+	url: 'https://svelte-brush.pages.dev',
 	version: '0.1.0',
 	defaultLocale: 'en',
 	project: {

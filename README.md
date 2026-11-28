@@ -1,5 +1,7 @@
 # svelte-brush (USSG)
 
+**Live Studio & Docs:** https://svelte-brush.pages.dev/
+
 **Universal Svelte Scene Graph (USSG)** — a WebGPU-first, renderer-agnostic declarative 2D + 3D graphics library and interactive studio for **Svelte 5** and **SvelteKit 3**, unifying **Babylon.js 9.0+**, **PixiJS v8.23+**, and **Three.js** behind a single pluggable `RenderAdapter` architecture.
 
 ## Why USSG?
