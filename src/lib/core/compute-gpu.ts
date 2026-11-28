@@ -39,6 +39,8 @@ export interface GpuDeviceLike {
 		entries: Array<{ binding: number; resource: { buffer: GpuBufferLike } }>;
 	}) => unknown;
 	createCommandEncoder: () => GpuCommandEncoderLike;
+	pushErrorScope?: (filter: 'validation' | 'out-of-memory' | 'internal') => void;
+	popErrorScope?: () => Promise<unknown>;
 	queue: {
 		writeBuffer?: (buffer: GpuBufferLike, bufferOffset: number, data: ArrayBufferView) => void;
 		submit: (commandBuffers: unknown[]) => void;
@@ -47,6 +49,8 @@ export interface GpuDeviceLike {
 
 interface CachedPipelineState {
 	wgsl: string;
+	particles: number;
+	valid: boolean;
 	pipeline: GpuComputePipelineLike;
 	particleBuffer?: GpuBufferLike;
 	uniformBuffer?: GpuBufferLike;
@@ -95,56 +99,87 @@ export class WebGPUComputeRunner {
 
 		try {
 			let cached = this.pipelines.get(nodeId);
-			if (!cached || cached.wgsl !== wgsl) {
+			if (!cached || cached.wgsl !== wgsl || cached.particles !== particles) {
 				this.disposeNode(nodeId);
-				const shaderModule = device.createShaderModule({
-					label: `ussg-compute-${nodeId}`,
-					code: wgsl
-				});
-				const pipeline = device.createComputePipeline({
-					label: `ussg-pipeline-${nodeId}`,
-					layout: 'auto',
-					compute: {
-						module: shaderModule,
-						entryPoint: 'cs_main'
-					}
-				});
+				device.pushErrorScope?.('validation');
+				try {
+					const shaderModule = device.createShaderModule({
+						label: `ussg-compute-${nodeId}`,
+						code: wgsl
+					});
+					const pipeline = device.createComputePipeline({
+						label: `ussg-pipeline-${nodeId}`,
+						layout: 'auto',
+						compute: {
+							module: shaderModule,
+							entryPoint: 'cs_main'
+						}
+					});
 
-				const byteSize = Math.max(64, particles * 32);
-				const particleBuffer = device.createBuffer?.({
-					label: `ussg-particles-${nodeId}`,
-					size: byteSize,
-					usage: GPU_BUFFER_USAGE_STORAGE | GPU_BUFFER_USAGE_COPY_DST
-				});
-				const uniformBuffer = device.createBuffer?.({
-					label: `ussg-uniforms-${nodeId}`,
-					size: 16,
-					usage: GPU_BUFFER_USAGE_UNIFORM | GPU_BUFFER_USAGE_COPY_DST
-				});
+					const byteSize = Math.max(64, particles * 32);
+					const particleBuffer = device.createBuffer?.({
+						label: `ussg-particles-${nodeId}`,
+						size: byteSize,
+						usage: GPU_BUFFER_USAGE_STORAGE | GPU_BUFFER_USAGE_COPY_DST
+					});
+					const uniformBuffer = device.createBuffer?.({
+						label: `ussg-uniforms-${nodeId}`,
+						size: 16,
+						usage: GPU_BUFFER_USAGE_UNIFORM | GPU_BUFFER_USAGE_COPY_DST
+					});
 
-				let bindGroup: unknown;
-				if (
-					particleBuffer &&
-					uniformBuffer &&
-					device.createBindGroup &&
-					pipeline.getBindGroupLayout
-				) {
-					try {
-						const layout = pipeline.getBindGroupLayout(0);
-						bindGroup = device.createBindGroup({
-							layout,
-							entries: [
-								{ binding: 0, resource: { buffer: uniformBuffer } },
-								{ binding: 1, resource: { buffer: particleBuffer } }
-							]
-						});
-					} catch {
-						// Shader may declare different bindings; dispatch pipeline directly
+					let bindGroup: unknown;
+					let valid = true;
+					if (
+						particleBuffer &&
+						uniformBuffer &&
+						device.createBindGroup &&
+						pipeline.getBindGroupLayout
+					) {
+						try {
+							const layout = pipeline.getBindGroupLayout(0);
+							bindGroup = device.createBindGroup({
+								layout,
+								entries: [
+									{ binding: 0, resource: { buffer: uniformBuffer } },
+									{ binding: 1, resource: { buffer: particleBuffer } }
+								]
+							});
+						} catch {
+							// Keep valid only if no bind group layout was required, otherwise mark invalid
+							valid = false;
+						}
 					}
+
+					const state: CachedPipelineState = {
+						wgsl,
+						particles,
+						valid,
+						pipeline,
+						particleBuffer,
+						uniformBuffer,
+						bindGroup
+					};
+					cached = state;
+					this.pipelines.set(nodeId, state);
+
+					void device.popErrorScope?.().then((err) => {
+						if (err) {
+							state.valid = false;
+						}
+					});
+				} catch (innerErr) {
+					void device.popErrorScope?.();
+					throw innerErr;
 				}
+			}
 
-				cached = { wgsl, pipeline, particleBuffer, uniformBuffer, bindGroup };
-				this.pipelines.set(nodeId, cached);
+			if (!cached.valid) return false;
+			if (device.createBindGroup && cached.pipeline.getBindGroupLayout && !cached.bindGroup) {
+				// Pipeline expected a bind group or buffers weren't created properly; only allow no-bindgroup trivial kernels when buffers weren't used
+				if (cached.particleBuffer || cached.uniformBuffer) {
+					return false;
+				}
 			}
 
 			if (cached.uniformBuffer && device.queue.writeBuffer) {

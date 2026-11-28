@@ -21,7 +21,7 @@ import { isHardwareGpuDevice, WebGPUComputeRunner } from './core/compute-gpu.js'
 import { PhysicsWorld } from './core/physics.svelte.js';
 import { ResourceRegistry } from './core/registry.svelte.js';
 import { FrameScheduler } from './core/scheduler.svelte.js';
-import { HOLOGRAM_SHADER } from './core/shader.js';
+import { BOIDS_COMPUTE_WGSL, HOLOGRAM_SHADER } from './core/shader.js';
 import type { CollisionEvent, SceneNodeDescriptor } from './core/types.js';
 import {
 	createAssetStore,
@@ -611,6 +611,52 @@ describe('Native Engine Runtimes & Hardware WebGPU Compute', () => {
 
 		runner.destroy();
 		expect(destroyBuffer).toHaveBeenCalledTimes(2);
+	});
+
+	it('aligns BOIDS_COMPUTE_WGSL bindings with WebGPUComputeRunner and catches validation scopes', async () => {
+		expect(BOIDS_COMPUTE_WGSL).toMatch(/@group\(0\)\s*@binding\(0\)\s*var<uniform>/);
+		expect(BOIDS_COMPUTE_WGSL).toMatch(/@group\(0\)\s*@binding\(1\)\s*var<storage,\s*read_write>/);
+
+		const pushErrorScope = vi.fn();
+		const popErrorScope = vi.fn(async () => ({ message: 'mock validation error' }));
+		const submit = vi.fn();
+		const createBindGroup = vi.fn(() => 'mock-bg');
+		const mockDeviceWithError = {
+			createShaderModule: vi.fn(() => ({})),
+			createComputePipeline: vi.fn(() => ({ getBindGroupLayout: vi.fn(() => 'layout-0') })),
+			createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
+			createBindGroup,
+			createCommandEncoder: vi.fn(() => ({
+				beginComputePass: () => ({
+					setPipeline: vi.fn(),
+					setBindGroup: vi.fn(),
+					dispatchWorkgroups: vi.fn(),
+					end: vi.fn()
+				}),
+				finish: () => 'cmd'
+			})),
+			pushErrorScope,
+			popErrorScope,
+			queue: { writeBuffer: vi.fn(), submit }
+		};
+
+		const runner = new WebGPUComputeRunner();
+		expect(
+			runner.dispatch(mockDeviceWithError, 'compute-err', BOIDS_COMPUTE_WGSL, 4, 256, 0.5)
+		).toBe(true);
+		expect(pushErrorScope).toHaveBeenCalledWith('validation');
+		expect(createBindGroup).toHaveBeenCalledWith(
+			expect.objectContaining({
+				entries: [expect.objectContaining({ binding: 0 }), expect.objectContaining({ binding: 1 })]
+			})
+		);
+
+		// Once popErrorScope resolves with an error, subsequent frames stop submitting broken commands
+		await Promise.resolve();
+		expect(
+			runner.dispatch(mockDeviceWithError, 'compute-err', BOIDS_COMPUTE_WGSL, 4, 256, 0.6)
+		).toBe(false);
+		expect(submit).toHaveBeenCalledTimes(1);
 	});
 
 	it('compiles native shaders, triggers GLTF/Assets loaders, and runs native raycasting', async () => {

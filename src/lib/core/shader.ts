@@ -133,20 +133,29 @@ void main() {
 }`
 });
 
-export const BOIDS_COMPUTE_WGSL = `struct Particle {
+export const BOIDS_COMPUTE_WGSL = `struct SimUniforms {
+  dt: f32,
+  elapsed: f32,
+  particleCount: f32,
+  mode: f32,
+};
+
+struct Particle {
   pos: vec4f,
   vel: vec4f,
 };
-@group(0) @binding(0) var<storage, read_write> particles: array<Particle>;
-@group(0) @binding(1) var<uniform> dt: f32;
+
+@group(0) @binding(0) var<uniform> uSim: SimUniforms;
+@group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
 
 @compute @workgroup_size(64)
 fn cs_main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= arrayLength(&particles)) { return; }
   var p = particles[i];
-  let swirl = vec3f(-p.pos.z, sin(p.pos.x + dt) * 0.4, p.pos.x);
-  p.vel = vec4f(mix(p.vel.xyz, normalize(swirl) * 1.4, 0.08), 1.0);
-  p.pos = vec4f(p.pos.xyz + p.vel.xyz * dt, 1.0);
+  let swirl = vec3f(-p.pos.z, sin(p.pos.x + uSim.dt + uSim.elapsed * 0.25) * 0.4, p.pos.x);
+  let swirlLen = max(length(swirl), 0.0001);
+  p.vel = vec4f(mix(p.vel.xyz, (swirl / swirlLen) * 1.4, 0.08), 1.0);
+  p.pos = vec4f(p.pos.xyz + p.vel.xyz * uSim.dt, 1.0);
   particles[i] = p;
 }`;

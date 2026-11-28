@@ -183,6 +183,7 @@
 	}
 
 	function handleRigidBodyCollide(evt: CollisionEvent) {
+		if (collisionLog.some((item) => item.id === evt.id)) return;
 		collisionLog = [evt, ...collisionLog].slice(0, 6);
 	}
 
@@ -382,7 +383,7 @@ ${closeScriptTag}
 	class="relative overflow-hidden border-b border-neutral-200/70 py-12 dark:border-neutral-800/80"
 >
 	<div
-		class="pointer-events-none absolute inset-x-0 -top-24 -z-10 h-96 bg-gradient-to-b from-primary-500/10 via-sky-500/5 to-transparent blur-3xl"
+		class="pointer-events-none absolute inset-x-0 -top-24 -z-10 h-96 bg-linear-to-b from-primary-500/10 via-sky-500/5 to-transparent blur-3xl"
 	></div>
 
 	<Container size="2xl">

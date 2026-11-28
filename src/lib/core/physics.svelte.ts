@@ -327,6 +327,7 @@ export class PhysicsWorld {
 	private lastEventTimeByPair: Record<string, number> = {};
 	private customBackend: PhysicsBackend | null = null;
 	private nextJointSeq = 0;
+	private nextCollisionSeq = 0;
 
 	setBackend(backend: PhysicsBackend | null): void {
 		if (this.customBackend && this.customBackend !== backend) {
@@ -390,7 +391,7 @@ export class PhysicsWorld {
 		this.lastEventTimeByPair[pairKey] = now;
 
 		const evt: CollisionEvent = {
-			id: `col-${now}-${Math.random().toString(36).slice(2, 6)}`,
+			id: `col-${now}-${++this.nextCollisionSeq}`,
 			bodyAId: bodyA.id,
 			bodyAName: bodyA.name,
 			bodyBId,
