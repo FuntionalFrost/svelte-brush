@@ -380,10 +380,10 @@ ${closeScriptTag}
 <!-- Hero & Live Interactive Studio -->
 <section
 	id="studio"
-	class="relative overflow-hidden border-b border-neutral-200/70 py-12 dark:border-neutral-800/80"
+	class="relative overflow-hidden border-b border-neutral-200/70 studio-grid-bg py-12 dark:border-neutral-800/80"
 >
 	<div
-		class="pointer-events-none absolute inset-x-0 -top-24 -z-10 h-96 bg-linear-to-b from-primary-500/10 via-sky-500/5 to-transparent blur-3xl"
+		class="pointer-events-none absolute inset-x-0 -top-24 -z-10 h-96 bg-linear-to-b from-primary-500/14 via-indigo-500/8 to-transparent blur-3xl"
 	></div>
 
 	<Container size="2xl">
@@ -399,7 +399,9 @@ ${closeScriptTag}
 					class="text-3xl font-extrabold tracking-tight text-neutral-950 sm:text-5xl dark:text-white"
 				>
 					Universal Svelte Scene Graph
-					<span class="block text-primary-600 dark:text-primary-400">
+					<span
+						class="block bg-linear-to-r from-primary-500 via-sky-400 to-indigo-400 bg-clip-text text-transparent dark:from-primary-300 dark:via-sky-300 dark:to-indigo-400"
+					>
 						One Declarative Tree. Three Engines.
 					</span>
 				</h1>
@@ -583,6 +585,7 @@ ${closeScriptTag}
 			backend={backendPref}
 			{forceFallback}
 			sharedDevice={true}
+			background="#060a14"
 			height={540}
 			physics={{
 				enabled: physicsEnabled,
@@ -1005,8 +1008,12 @@ ${closeScriptTag}
 		</Card>
 
 		<!-- Interactive Dual Shader Inspector -->
-		<div class="grid gap-6 lg:grid-cols-2">
-			<Card variant="outline" padding="md">
+		<div class="grid items-stretch gap-6 lg:grid-cols-2">
+			<Card
+				variant="outline"
+				padding="md"
+				ui={{ root: 'flex flex-col', body: 'flex flex-1 flex-col' }}
+			>
 				<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
 					<div>
 						<h3 class="text-base font-bold">Engine-Agnostic Shader Compiler</h3>
@@ -1019,15 +1026,21 @@ ${closeScriptTag}
 					>
 				</div>
 				<Tabs items={shaderTabs} bind:value={activeShaderKey} variant="pill" class="mb-3" />
-				<CodeBlock
-					code={resolvedShaderOutput.code}
-					language="rust"
-					filename={resolvedShaderOutput.targetFormat}
-					themeMode="dark"
-				/>
+				<div class="flex-1">
+					<CodeBlock
+						code={resolvedShaderOutput.code}
+						language="rust"
+						filename={resolvedShaderOutput.targetFormat}
+						themeMode="dark"
+					/>
+				</div>
 			</Card>
 
-			<Card variant="outline" padding="md">
+			<Card
+				variant="outline"
+				padding="md"
+				ui={{ root: 'flex flex-col', body: 'flex flex-1 flex-col' }}
+			>
 				<div class="mb-3 flex items-center justify-between">
 					<div>
 						<h3 class="text-base font-bold">Declarative &lt;Compute&gt; Pipeline</h3>
@@ -1037,7 +1050,9 @@ ${closeScriptTag}
 					</div>
 					<Badge size="xs" color="success" variant="soft">@workgroup_size(64)</Badge>
 				</div>
-				<CodeBlock code={BOIDS_COMPUTE_WGSL} language="rust" filename="boids-compute.wgsl" />
+				<div class="max-h-80 flex-1 overflow-y-auto">
+					<CodeBlock code={BOIDS_COMPUTE_WGSL} language="rust" filename="boids-compute.wgsl" />
+				</div>
 			</Card>
 		</div>
 	</Container>
@@ -1258,14 +1273,16 @@ ${closeScriptTag}
 					wrappers required. <code>serializeSceneForSSR()</code> produces deterministic metadata on the
 					server while client hydration initializes WebGPU asynchronously.
 				</p>
-				<CodeBlock
-					code={JSON.stringify(data.ssrSceneSnapshot, null, 2).replace(
-						/\[\s+(-?\d+(?:\.\d+)?),\s+(-?\d+(?:\.\d+)?),\s+(-?\d+(?:\.\d+)?)\s+\]/g,
-						'[$1, $2, $3]'
-					)}
-					language="json"
-					filename="SSR Hydration Snapshot (+page.ts)"
-				/>
+				<div class="max-h-96 overflow-y-auto">
+					<CodeBlock
+						code={JSON.stringify(data.ssrSceneSnapshot, null, 2).replace(
+							/\[\s+(-?\d+(?:\.\d+)?),\s+(-?\d+(?:\.\d+)?),\s+(-?\d+(?:\.\d+)?)\s+\]/g,
+							'[$1, $2, $3]'
+						)}
+						language="json"
+						filename="SSR Hydration Snapshot (+page.ts)"
+					/>
+				</div>
 			</Card>
 		</div>
 

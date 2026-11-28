@@ -157,7 +157,7 @@ export const load: PageLoad = async ({ fetch }) => {
 	];
 </script>
 
-<section class="border-b border-neutral-200/70 py-12 dark:border-neutral-800/80">
+<section class="border-b border-neutral-200/70 studio-grid-bg py-12 dark:border-neutral-800/80">
 	<Container size="xl">
 		<div class="mb-8 flex flex-wrap items-end justify-between gap-4">
 			<div class="max-w-3xl space-y-3">

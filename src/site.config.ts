@@ -24,8 +24,8 @@ export const siteConfig = defineSiteConfig({
 		}
 	},
 	theme: {
-		primaryColor: '#ff3e00',
-		neutralColor: 'zinc',
+		primaryColor: '#06b6d4',
+		neutralColor: 'slate',
 		defaultMode: 'dark'
 	},
 	seo: {

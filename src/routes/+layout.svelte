@@ -3,8 +3,6 @@
 	import favicon from '#lib/assets/favicon.svg';
 	import {
 		CommandPalette,
-		Footer,
-		Header,
 		initYaxaState,
 		Seo,
 		Toaster,
@@ -12,11 +10,21 @@
 		type CommandItem
 	} from 'yaxa-svelte';
 	import { siteConfig } from '../site.config.js';
+	import StudioFooter from './_components/StudioFooter.svelte';
+	import StudioHeader from './_components/StudioHeader.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
 
 	initYaxaState(() => siteConfig);
+
+	if (typeof window !== 'undefined') {
+		if (!localStorage.getItem('yaxa-theme')) {
+			theme.setMode('dark');
+		}
+		theme.setAccent('sky');
+		theme.setNeutral('slate');
+	}
 
 	let commandOpen = $state(false);
 
@@ -93,15 +101,15 @@
 <Seo config={siteConfig} />
 
 <div
-	class="flex min-h-screen flex-col bg-white text-neutral-900 transition-colors dark:bg-neutral-950 dark:text-neutral-50"
+	class="flex min-h-screen flex-col bg-[#f8fafc] text-neutral-900 transition-colors dark:bg-[#070b14] dark:text-neutral-50"
 >
-	<Header config={siteConfig} onOpenCommand={() => (commandOpen = true)} />
+	<StudioHeader onOpenCommand={() => (commandOpen = true)} />
 
 	<main class="flex-1">
 		{@render children()}
 	</main>
 
-	<Footer config={siteConfig} />
+	<StudioFooter />
 </div>
 
 <CommandPalette

@@ -1,8 +1,74 @@
 @import 'tailwindcss';
 @import 'yaxa-svelte/theme.css';
 
+@theme {
+	--font-display:
+		'Space Grotesk', 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+		sans-serif;
+}
+
+:root {
+	/* Atelier Cyan / Prism Indigo accent ramp */
+	--yaxa-primary-50: #ecfeff;
+	--yaxa-primary-100: #cffafe;
+	--yaxa-primary-200: #a5f3fc;
+	--yaxa-primary-300: #67e8f9;
+	--yaxa-primary-400: #22d3ee;
+	--yaxa-primary-500: #06b6d4;
+	--yaxa-primary-600: #0891b2;
+	--yaxa-primary-700: #0e7490;
+	--yaxa-primary-800: #155e75;
+	--yaxa-primary-900: #164e63;
+	--yaxa-primary-950: #083344;
+
+	/* Cool Obsidian Slate neutral ramp */
+	--yaxa-neutral-50: #f8fafc;
+	--yaxa-neutral-100: #f1f5f9;
+	--yaxa-neutral-200: #e2e8f0;
+	--yaxa-neutral-300: #cbd5e1;
+	--yaxa-neutral-400: #94a3b8;
+	--yaxa-neutral-500: #64748b;
+	--yaxa-neutral-600: #475569;
+	--yaxa-neutral-700: #334155;
+	--yaxa-neutral-800: #1e293b;
+	--yaxa-neutral-900: #0f172a;
+	--yaxa-neutral-950: #070b14;
+
+	--yaxa-bg: #f8fafc;
+	--yaxa-fg: #0f172a;
+	--yaxa-muted: #64748b;
+	--yaxa-border: #e2e8f0;
+	--yaxa-ring: rgba(6, 182, 212, 0.35);
+	--yaxa-radius: 0.425rem;
+	--yaxa-scrollbar-thumb: #cbd5e1;
+	--yaxa-scrollbar-hover: #94a3b8;
+}
+
+.dark {
+	--yaxa-bg: #070b14;
+	--yaxa-fg: #f8fafc;
+	--yaxa-muted: #94a3b8;
+	--yaxa-border: #1e293b;
+	--yaxa-ring: rgba(34, 211, 238, 0.4);
+	--yaxa-scrollbar-thumb: #334155;
+	--yaxa-scrollbar-hover: #475569;
+}
+
 @layer base {
 	html {
 		scroll-behavior: smooth;
 	}
+
+	h1,
+	h2,
+	h3 {
+		font-family: var(--font-display);
+	}
+}
+
+@utility studio-grid-bg {
+	background-image:
+		linear-gradient(to right, rgb(56 189 248 / 0.06) 1px, transparent 1px),
+		linear-gradient(to bottom, rgb(56 189 248 / 0.06) 1px, transparent 1px);
+	background-size: 36px 36px;
 }
