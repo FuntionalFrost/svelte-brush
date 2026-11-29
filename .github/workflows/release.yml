@@ -1,4 +1,4 @@
-name: Release
+name: Publish to GitHub Packages
 
 on:
   push:
@@ -13,11 +13,10 @@ concurrency:
 permissions:
   contents: read
   packages: write
-  id-token: write
 
 jobs:
-  verify:
-    name: Verify, Package & Pack Check
+  publish-gpr:
+    name: Publish @funtionalfrost/svelte-brush to GitHub Packages
     runs-on: ubuntu-latest
 
     steps:
@@ -39,53 +38,6 @@ jobs:
           pnpm publint
           pnpm test:pack
 
-  publish-npm:
-    name: Publish to npmjs.org
-    needs: verify
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup pnpm
-        uses: pnpm/setup@v3
-        with:
-          cache: true
-          require-lockfile: true
-
-      - name: Build package
-        run: pnpm package
-
-      - name: Publish svelte-brush to npmjs.org
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -n "$NPM_TOKEN" ]; then
-            echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > .npmrc
-            pnpm publish --access public --no-git-checks
-          else
-            echo "NPM_TOKEN secret is not set; skipped npmjs.org publish."
-          fi
-
-  publish-github-packages:
-    name: Publish to GitHub Packages
-    needs: verify
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup pnpm
-        uses: pnpm/setup@v3
-        with:
-          cache: true
-          require-lockfile: true
-
-      - name: Build package
-        run: pnpm package
-
       - name: Scope package for GitHub Packages
         run: |
           node -e '
@@ -97,10 +49,10 @@ jobs:
           '
           pnpm exec prettier --write package.json
 
-      - name: Setup .npmrc (GitHub Packages)
+      - name: Setup .npmrc
         run: |
           echo "@funtionalfrost:registry=https://npm.pkg.github.com" > .npmrc
           echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}" >> .npmrc
 
-      - name: Publish @funtionalfrost/svelte-brush to GitHub Packages
+      - name: Publish to GitHub Packages
         run: pnpm publish --no-git-checks
