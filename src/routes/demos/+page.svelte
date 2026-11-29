@@ -160,9 +160,9 @@ pnpm dev`;
 				</h1>
 				<p class="text-sm text-neutral-600 sm:text-base dark:text-neutral-300">
 					Unlike the zero-dependency software fallback studio on the home page, each stage below
-					dynamically imports the real published NPM engine package (`three`, `pixi.js`, or
-					`@babylonjs/core`) and executes native materials, shaders, lights, cameras, text textures,
-					and raycasting directly on GPU buffers.
+					dynamically imports the real published NPM engine package (<code>three</code>,
+					<code>pixi.js</code>, or <code>@babylonjs/core</code>) and executes native materials,
+					shaders, lights, cameras, text textures, and raycasting directly on GPU buffers.
 				</p>
 			</div>
 

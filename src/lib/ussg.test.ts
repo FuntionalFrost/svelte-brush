@@ -920,6 +920,8 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 	it('handles Babylon ArcRotateCamera, lights, TransformNode hierarchy, PBR/Shader uTime, DynamicTexture Text, and resize', async () => {
 		const shadersStore: Record<string, string> = {};
 		const resizeSpy = vi.fn();
+		const beginFrameSpy = vi.fn();
+		const endFrameSpy = vi.fn();
 		const renderSpy = vi.fn();
 		const setFloatSpy = vi.fn();
 		const dynamicFillTextSpy = vi.fn();
@@ -927,6 +929,8 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 
 		const mockBabylon: BabylonRuntimeNamespace = {
 			Engine: class {
+				beginFrame = beginFrameSpy;
+				endFrame = endFrameSpy;
 				resize = resizeSpy;
 				dispose = vi.fn();
 			},
@@ -1119,7 +1123,9 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 			passIndex: 0
 		});
 		expect(setFloatSpy).toHaveBeenCalledWith('uTime', 1.5);
+		expect(beginFrameSpy).toHaveBeenCalledOnce();
 		expect(renderSpy).toHaveBeenCalledOnce();
+		expect(endFrameSpy).toHaveBeenCalledOnce();
 		expect((cam.nativeHandle as { radius?: number }).radius).toBe(7.5);
 
 		adapter.removeChild(root, 'b-group', 'b-pbr');

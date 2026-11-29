@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+### Fixed
+
+- **Babylon.js 9 WebGPU Swapchain & WGSL Shaders:** Added `engine.beginFrame()` / `engine.endFrame()` around `scene.render()` so `BABYLON.WebGPUEngine` flushes frames cleanly to the canvas swapchain, registered Babylon-dialect WGSL vertex/fragment shaders in `ShaderStore.ShadersStoreWGSL` with `ShaderLanguage.WGSL` and `needAlphaBlending`, and refined `CreateTorus` / `CreateIcoSphere` geometry sizing.
+- **Demos & Site Metadata:** Rendered `<code>` tags instead of literal backticks in `/demos` description copy and synced `siteConfig.version`.
+
 ## 0.2.0
 
 ### Features

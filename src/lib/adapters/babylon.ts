@@ -16,6 +16,8 @@ export interface BabylonRuntimeNamespace {
 			options?: Record<string, unknown>
 		): {
 			initAsync?: () => Promise<void>;
+			beginFrame?: () => void;
+			endFrame?: () => void;
 			resize?: () => void;
 			dispose?: () => void;
 		};
@@ -25,7 +27,12 @@ export interface BabylonRuntimeNamespace {
 		canvas: HTMLCanvasElement,
 		antialias?: boolean,
 		options?: Record<string, unknown>
-	) => { resize?: () => void; dispose?: () => void };
+	) => {
+		beginFrame?: () => void;
+		endFrame?: () => void;
+		resize?: () => void;
+		dispose?: () => void;
+	};
 	Scene?: new (engine: unknown) => {
 		clearColor?: unknown;
 		environmentTexture?: unknown;
@@ -92,6 +99,11 @@ export interface BabylonRuntimeNamespace {
 		dispose?: () => void;
 	};
 	Effect?: { ShadersStore?: Record<string, string> };
+	ShaderStore?: {
+		ShadersStore?: Record<string, string>;
+		ShadersStoreWGSL?: Record<string, string>;
+	};
+	ShaderLanguage?: { GLSL?: number; WGSL?: number };
 	Texture?: new (url: string, scene: unknown) => object;
 	CubeTexture?: {
 		new (url: string, scene: unknown): object;
@@ -161,6 +173,46 @@ void main(void) {
   vUv = uv;
   gl_Position = worldViewProjection * vec4(position, 1.0);
 }`;
+
+const DEFAULT_BABYLON_VERTEX_WGSL = `attribute position: vec3f;
+attribute normal: vec3f;
+attribute uv: vec2f;
+uniform worldViewProjection: mat4x4f;
+varying vNormal: vec3f;
+varying vUv: vec2f;
+@vertex
+fn main(input: VertexInputs) -> FragmentInputs {
+  vertexOutputs.vNormal = vertexInputs.normal;
+  vertexOutputs.vUv = vertexInputs.uv;
+  vertexOutputs.position = uniforms.worldViewProjection * vec4f(vertexInputs.position, 1.0);
+}`;
+
+function buildBabylonFragmentWgsl(shaderName: string): string {
+	if (shaderName === 'EnergyShieldFresnel') {
+		return `uniform uTime: f32;
+uniform uColor: vec3f;
+uniform uShift: f32;
+varying vNormal: vec3f;
+varying vUv: vec2f;
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let fresnel = pow(1.0 - abs(input.vNormal.z), 2.8);
+  let pulse = 0.6 + 0.4 * sin(uniforms.uTime * 3.0 + input.vUv.x * 12.56);
+  fragmentOutputs.color = vec4f(uniforms.uColor * fresnel * pulse * 1.35, clamp(fresnel * 0.92, 0.14, 0.92));
+}`;
+	}
+	return `uniform uTime: f32;
+uniform uColor: vec3f;
+uniform uShift: f32;
+varying vNormal: vec3f;
+varying vUv: vec2f;
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let fresnel = pow(1.0 - abs(input.vNormal.z), 2.2);
+  let scan = 0.5 + 0.5 * sin(input.vUv.y * 42.0 - uniforms.uTime * 4.5);
+  fragmentOutputs.color = vec4f(uniforms.uColor * (0.45 + fresnel * 0.85) * (0.75 + 0.25 * scan), 0.9);
+}`;
+}
 
 function resolveBabylonRuntime(
 	explicit?: BabylonRuntimeNamespace
@@ -522,9 +574,15 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						: geomMethodMap[descriptor.props.geometry ?? 'box'];
 
 				if (rt.MeshBuilder && builderKey && typeof rt.MeshBuilder[builderKey] === 'function') {
+					const builderOpts: Record<string, unknown> =
+						descriptor.props.geometry === 'torus'
+							? { diameter: 1.35, thickness: 0.14, tessellation: 36 }
+							: descriptor.props.geometry === 'icosahedron'
+								? { radius: 0.65, subdivisions: 2 }
+								: { size: 1, diameter: 1, radius: 0.65 };
 					nativeObj = injectBabylonScene(
 						rt.MeshBuilder[builderKey],
-						[descriptor.name, { size: 1, diameter: 1, radius: 0.65 }],
+						[descriptor.name, builderOpts],
 						root.nativeScene
 					);
 				} else if (typeof rt[className] === 'function') {
@@ -544,21 +602,39 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 					let createdMaterial: { dispose?: () => void } | undefined;
 					if (descriptor.props.shader && rt.ShaderMaterial) {
 						const shaderName = descriptor.props.shader.name ?? `ussg_${descriptor.id}`;
-						if (rt.Effect?.ShadersStore) {
+						const wgslStore = rt.ShaderStore?.ShadersStoreWGSL;
+						const useNativeWgsl =
+							root.backend === 'webgpu' &&
+							rt.ShaderLanguage?.WGSL !== undefined &&
+							Boolean(wgslStore);
+
+						if (useNativeWgsl && wgslStore) {
+							wgslStore[`${shaderName}VertexShader`] = DEFAULT_BABYLON_VERTEX_WGSL;
+							wgslStore[`${shaderName}FragmentShader`] = buildBabylonFragmentWgsl(shaderName);
+						} else if (rt.Effect?.ShadersStore) {
 							rt.Effect.ShadersStore[`${shaderName}VertexShader`] = DEFAULT_BABYLON_VERTEX_GLSL;
 							rt.Effect.ShadersStore[`${shaderName}FragmentShader`] =
 								root.backend === 'webgpu'
 									? descriptor.props.shader.wgsl
 									: descriptor.props.shader.glsl;
 						}
+
+						const matOptions: Record<string, unknown> = {
+							attributes: ['position', 'normal', 'uv'],
+							uniforms: ['worldViewProjection', 'uTime', 'uColor', 'uShift'],
+							needAlphaBlending:
+								(descriptor.props.opacity ?? 1) < 1 ||
+								descriptor.props.shader.name === 'EnergyShieldFresnel'
+						};
+						if (useNativeWgsl && rt.ShaderLanguage?.WGSL !== undefined) {
+							matOptions.shaderLanguage = rt.ShaderLanguage.WGSL;
+						}
+
 						const shaderMat = new rt.ShaderMaterial(
 							`${descriptor.name}_mat`,
 							root.nativeScene,
 							{ vertex: shaderName, fragment: shaderName },
-							{
-								attributes: ['position', 'normal', 'uv'],
-								uniforms: ['worldViewProjection', 'uTime', 'uColor', 'uShift']
-							}
+							matOptions
 						);
 						shaderMat.setFloat?.('uTime', 0);
 						if (descriptor.props.color && rt.Color3?.FromHexString) {
@@ -728,13 +804,21 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 				}
 			}
 
+			const engine = root.nativeEngine as
+				| {
+						beginFrame?: () => void;
+						endFrame?: () => void;
+				  }
+				| undefined;
 			const scene = root.nativeScene as
 				| {
 						render?: () => void;
 						getActiveMeshes?: () => { length: number };
 				  }
 				| undefined;
+			engine?.beginFrame?.();
 			scene?.render?.();
+			engine?.endFrame?.();
 			const activeLen = scene?.getActiveMeshes?.().length ?? meshCount;
 			return {
 				drawCalls: Math.max(1, activeLen),
