@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+### Features
+
+- **Deeper Native Engine Parity:** Added live `ArcRotateCamera`/`PerspectiveCamera` orbit sync & resize handling, `TransformNode`/`Group` parent-child hierarchy, `PBRMaterial`/`MeshPhysicalMaterial` updates, live `ShaderMaterial` `uTime` uniform ticks, `DynamicTexture`/`CanvasTexture` billboard `<Text>`, rounded `PIXI.Graphics` HUD cards, `<Compute>` native particle buffers (`THREE.Points` / `PIXI.Graphics`), `TextureLoader`/`RGBELoader`/`CubeTexture` asset loading, and live Pixi bounds raycasting across `babylon`, `pixi`, and `three` adapters.
+- **Live Native Engine Showcase (`/demos`):** Added prerendered `/demos` route dynamically importing published `three`, `pixi.js`, and `@babylonjs/core` bundles with canvas isolation, raycasting, and physics demos.
+- **Official SvelteKit Starter Template:** Added standalone Svelte 5 + SvelteKit 3 + Tailwind v4 starter under `templates/sveltekit-starter`.
+- **Packaging & Verification:** Added Playwright E2E suite (`test:e2e`), packed-tarball smoke test (`test:pack`), starter template build check (`test:starter`), and `publint` CI checks.
+
 ## 0.1.0
 
 Initial public release of **svelte-brush (USSG)** — Universal Svelte Scene Graph for Svelte 5 and SvelteKit 3.

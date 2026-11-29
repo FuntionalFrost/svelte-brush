@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build-and-check:
-    name: Lint, Check, Test, Build & Pack
+    name: Lint, Check, Test, Build, E2E & Pack
     runs-on: ubuntu-latest
 
     steps:
@@ -44,8 +44,17 @@ jobs:
       - name: Build static site & npm package
         run: pnpm build
 
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        run: pnpm test:e2e
+
       - name: Validate package exports (publint)
         run: pnpm publint
 
       - name: Verify packed npm tarball
         run: pnpm test:pack
+
+      - name: Verify starter template install, check & build
+        run: pnpm test:starter

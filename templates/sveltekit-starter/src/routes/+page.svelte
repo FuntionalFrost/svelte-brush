@@ -125,7 +125,7 @@
 			bodyType="dynamic"
 			mass={1}
 		/>
-		<Joint bodyA="AnchorPost" bodyB="PendulumBob" type="spring" restLength={1.4} />
+		<Joint bodyA="AnchorPost" bodyB="PendulumBob" type="distance" restLength={1.4} />
 
 		<Text
 			name="HudTitle"

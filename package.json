@@ -1,6 +1,6 @@
 {
 	"name": "svelte-brush",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"description": "Universal Svelte Scene Graph (USSG) — unified, WebGPU-first, renderer-agnostic declarative 2D + 3D graphics library for Svelte 5 & SvelteKit 3 across Babylon.js 9.0+, PixiJS v8.23+, and Three.js.",
 	"homepage": "https://svelte-brush.pages.dev",
 	"license": "MIT",
@@ -86,10 +86,12 @@
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
-		"test": "vitest run",
+		"test": "vitest run src",
 		"test:watch": "vitest",
+		"test:e2e": "playwright test",
 		"publint": "pnpm dlx publint",
 		"test:pack": "node scripts/test-pack.mjs",
+		"test:starter": "node scripts/test-starter.mjs",
 		"prepublishOnly": "pnpm check && pnpm lint && pnpm test && pnpm package && pnpm publint && pnpm test:pack"
 	},
 	"peerDependencies": {
@@ -111,6 +113,7 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
+		"@playwright/test": "^1.65.1",
 		"@sveltejs/adapter-static": "^4.0.0",
 		"@sveltejs/kit": "^3.0.0",
 		"@sveltejs/package": "^3.0.3",
