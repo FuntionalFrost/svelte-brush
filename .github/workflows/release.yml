@@ -57,17 +57,16 @@ jobs:
       - name: Build package
         run: pnpm package
 
-      - name: Setup .npmrc (npmjs.org)
-        if: ${{ secrets.NPM_TOKEN != '' }}
-        run: echo "//registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}" > .npmrc
-
       - name: Publish svelte-brush to npmjs.org
-        if: ${{ secrets.NPM_TOKEN != '' }}
-        run: pnpm publish --access public --no-git-checks
-
-      - name: Notice if NPM_TOKEN is unset
-        if: ${{ secrets.NPM_TOKEN == '' }}
-        run: echo "NPM_TOKEN secret is not set; skipped npmjs.org publish."
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > .npmrc
+            pnpm publish --access public --no-git-checks
+          else
+            echo "NPM_TOKEN secret is not set; skipped npmjs.org publish."
+          fi
 
   publish-github-packages:
     name: Publish to GitHub Packages
