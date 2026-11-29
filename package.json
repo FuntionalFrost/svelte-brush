@@ -23,6 +23,7 @@
 		"ussg"
 	],
 	"type": "module",
+	"packageManager": "pnpm@12.6.0",
 	"publishConfig": {
 		"access": "public"
 	},
@@ -87,7 +88,9 @@
 		"format": "prettier --write .",
 		"test": "vitest run",
 		"test:watch": "vitest",
-		"prepublishOnly": "pnpm check && pnpm lint && pnpm test && pnpm package"
+		"publint": "pnpm dlx publint",
+		"test:pack": "node scripts/test-pack.mjs",
+		"prepublishOnly": "pnpm check && pnpm lint && pnpm test && pnpm package && pnpm publint && pnpm test:pack"
 	},
 	"peerDependencies": {
 		"@babylonjs/core": ">=9.0.0",

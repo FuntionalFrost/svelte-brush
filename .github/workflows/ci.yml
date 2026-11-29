@@ -2,43 +2,50 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - '.vscode/**'
   pull_request:
-    branches:
-      - main
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - '.vscode/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
 
 jobs:
-  verify:
-    name: Typecheck, Lint, Test & Build
+  build-and-check:
+    name: Lint, Check, Test, Build & Pack
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: pnpm/setup@v3
         with:
-          version: 12
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: SvelteKit sync & TypeScript check
-        run: pnpm check
+          cache: true
+          require-lockfile: true
 
       - name: Lint (Prettier & ESLint)
         run: pnpm lint
+
+      - name: SvelteKit sync & TypeScript check
+        run: pnpm check
 
       - name: Run unit tests
         run: pnpm test
 
       - name: Build static site & npm package
         run: pnpm build
+
+      - name: Validate package exports (publint)
+        run: pnpm publint
+
+      - name: Verify packed npm tarball
+        run: pnpm test:pack
