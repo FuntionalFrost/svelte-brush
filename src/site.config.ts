@@ -43,6 +43,7 @@ export const siteConfig = defineSiteConfig({
 	},
 	nav: [
 		{ label: 'Live Studio', href: '/#studio' },
+		{ label: 'Native Demos', href: '/demos' },
 		{ label: 'Architecture', href: '/#architecture' },
 		{ label: 'WebGPU', href: '/#webgpu' },
 		{ label: 'Threlte Codemod', href: '/#codemod' },
@@ -57,5 +58,6 @@ export const siteConfig = defineSiteConfig({
 
 export const sitemapRoutes = [
 	{ loc: '/', priority: 1.0, changefreq: 'weekly' as const },
+	{ loc: '/demos', priority: 0.9, changefreq: 'weekly' as const },
 	{ loc: '/docs', priority: 0.9, changefreq: 'weekly' as const }
 ];

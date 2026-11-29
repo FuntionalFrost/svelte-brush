@@ -175,7 +175,10 @@ export const load: PageLoad = async ({ fetch }) => {
 				</p>
 			</div>
 
-			<Button variant="outline" color="neutral" href="/">Back to Live Studio</Button>
+			<div class="flex flex-wrap gap-2">
+				<Button variant="soft" color="primary" href="/demos">Live Native Demos</Button>
+				<Button variant="outline" color="neutral" href="/">Back to Live Studio</Button>
+			</div>
 		</div>
 
 		<Callout type="info" title="Zero Runtime UI Dependencies">
@@ -283,6 +286,24 @@ export const load: PageLoad = async ({ fetch }) => {
 						<code>Raycaster</code>, and swaps TS physics for WASM engines via
 						<code>physics.setBackend(PhysicsBackend)</code>.
 					</p>
+				</Card>
+			</div>
+
+			<div class="mt-6">
+				<Card variant="subtle" padding="md">
+					<div class="flex flex-wrap items-center justify-between gap-4">
+						<div>
+							<div class="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
+								Official SvelteKit 3 Starter Template
+							</div>
+							<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+								Scaffold a standalone Svelte 5 + SvelteKit 3 + Tailwind v4 USSG app via
+								<code>npx degit FuntionalFrost/svelte-brush/templates/sveltekit-starter</code>
+								or inspect live WebGPU/WebGL2 native runtime parity on the Demos route.
+							</p>
+						</div>
+						<Button href="/demos" size="sm" variant="outline">Open Live Native Demos</Button>
+					</div>
 				</Card>
 			</div>
 		</div>

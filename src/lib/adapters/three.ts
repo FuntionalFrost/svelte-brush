@@ -1,6 +1,7 @@
 import type {
 	AdapterRootHandle,
 	RenderAdapter,
+	RenderPassStats,
 	ResolvedBackend,
 	SceneNodeDescriptor,
 	ShaderSource
@@ -13,34 +14,93 @@ export interface ThreeSceneLike {
 	remove?: (obj: unknown) => void;
 	dispose?: () => void;
 	children?: unknown[];
+	background?: unknown;
+	environment?: unknown;
+}
+
+export interface ThreeMaterialLike {
+	color?: { set?: (c: string) => void };
+	emissive?: { set?: (c: string) => void };
+	wireframe?: boolean;
+	opacity?: number;
+	transparent?: boolean;
+	metalness?: number;
+	roughness?: number;
+	map?: unknown;
+	uniforms?: Record<string, { value: unknown }>;
+	dispose?: () => void;
 }
 
 export interface ThreeRuntimeNamespace {
 	WebGPURenderer?: new (options: Record<string, unknown>) => {
 		init?: () => Promise<void>;
+		setSize?: (width: number, height: number, updateStyle?: boolean) => void;
 		render?: (scene: unknown, camera: unknown) => void;
+		info?: { render?: { calls?: number; triangles?: number } };
 		dispose?: () => void;
 	};
 	WebGLRenderer?: new (options: Record<string, unknown>) => {
+		setSize?: (width: number, height: number, updateStyle?: boolean) => void;
 		render?: (scene: unknown, camera: unknown) => void;
+		info?: { render?: { calls?: number; triangles?: number } };
 		dispose?: () => void;
 	};
 	Scene?: new () => ThreeSceneLike;
 	Mesh?: new (geometry: unknown, material: unknown) => object;
-	Group?: new () => object;
-	PerspectiveCamera?: new (fov: number, aspect: number, near: number, far: number) => unknown;
-	OrthographicCamera?: new (...args: number[]) => unknown;
-	DirectionalLight?: new (color?: string | number, intensity?: number) => object;
-	AmbientLight?: new (color?: string | number, intensity?: number) => object;
-	PointLight?: new (color?: string | number, intensity?: number) => object;
+	Group?: new () => { add?: (obj: unknown) => void; remove?: (obj: unknown) => void };
+	PerspectiveCamera?: new (
+		fov: number,
+		aspect: number,
+		near: number,
+		far: number
+	) => {
+		aspect?: number;
+		lookAt?: (x: number, y: number, z: number) => void;
+		updateProjectionMatrix?: () => void;
+		position?: { set?: (x: number, y: number, z: number) => void };
+	};
+	OrthographicCamera?: new (...args: number[]) => {
+		lookAt?: (x: number, y: number, z: number) => void;
+		updateProjectionMatrix?: () => void;
+	};
+	DirectionalLight?: new (color?: string | number, intensity?: number) => Record<string, unknown>;
+	HemisphereLight?: new (
+		skyColor?: string | number,
+		groundColor?: string | number,
+		intensity?: number
+	) => Record<string, unknown>;
+	AmbientLight?: new (color?: string | number, intensity?: number) => Record<string, unknown>;
+	PointLight?: new (color?: string | number, intensity?: number) => Record<string, unknown>;
 	BoxGeometry?: new () => { dispose?: () => void };
 	SphereGeometry?: new () => { dispose?: () => void };
 	TorusGeometry?: new () => { dispose?: () => void };
 	CylinderGeometry?: new () => { dispose?: () => void };
 	IcosahedronGeometry?: new () => { dispose?: () => void };
 	PlaneGeometry?: new () => { dispose?: () => void };
-	MeshStandardMaterial?: new (opts: Record<string, unknown>) => { dispose?: () => void };
-	ShaderMaterial?: new (opts: Record<string, unknown>) => { dispose?: () => void };
+	BufferGeometry?: new () => {
+		setAttribute?: (name: string, attr: unknown) => void;
+		getAttribute?: (name: string) => { array?: Float32Array; needsUpdate?: boolean } | undefined;
+		dispose?: () => void;
+	};
+	Float32BufferAttribute?: new (array: Float32Array | number[], itemSize: number) => object;
+	Points?: new (geometry: unknown, material: unknown) => object;
+	PointsMaterial?: new (opts: Record<string, unknown>) => ThreeMaterialLike;
+	MeshStandardMaterial?: new (opts: Record<string, unknown>) => ThreeMaterialLike;
+	MeshPhysicalMaterial?: new (opts: Record<string, unknown>) => ThreeMaterialLike;
+	ShaderMaterial?: new (opts: Record<string, unknown>) => ThreeMaterialLike;
+	Sprite?: new (material: unknown) => {
+		scale?: { set?: (x: number, y: number, z: number) => void };
+		dispose?: () => void;
+	};
+	SpriteMaterial?: new (opts: Record<string, unknown>) => ThreeMaterialLike;
+	CanvasTexture?: new (canvas: HTMLCanvasElement) => { dispose?: () => void };
+	TextureLoader?: new () => {
+		loadAsync?: (url: string) => Promise<unknown>;
+	};
+	RGBELoader?: new () => {
+		loadAsync?: (url: string) => Promise<unknown>;
+	};
+	Color?: new (color: string | number) => object;
 	Vector2?: new (x: number, y: number) => unknown;
 	Raycaster?: new () => {
 		setFromCamera?: (coords: unknown, camera: unknown) => void;
@@ -57,6 +117,21 @@ export interface ThreeRuntimeNamespace {
 		loadAsync?: (url: string) => Promise<{ scene?: object }>;
 	};
 	[key: string]: unknown;
+}
+
+const DEFAULT_THREE_VERTEX_GLSL = `varying vec2 vUv;
+varying vec3 vNormal;
+void main() {
+  vUv = uv;
+  vNormal = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+function parseHexToVec3(hex = '#22d3ee'): [number, number, number] {
+	const clean = hex.replace('#', '');
+	const num = Number.parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
+	if (Number.isNaN(num)) return [0.13, 0.83, 0.93];
+	return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
 }
 
 export interface ThreeAdapterOptions {
@@ -147,19 +222,39 @@ const scene = new THREE.Scene();`,
 			if (rt?.Scene && (rt.WebGPURenderer || rt.WebGLRenderer)) {
 				try {
 					let nativeEngine: unknown;
+					let resolvedBackend: ResolvedBackend = backend;
 					if (backend === 'webgpu' && rt.WebGPURenderer) {
-						const renderer = new rt.WebGPURenderer({ canvas, antialias, forceWebGL: false });
-						await renderer.init?.();
-						nativeEngine = renderer;
+						try {
+							const renderer = new rt.WebGPURenderer({ canvas, antialias, forceWebGL: false });
+							await renderer.init?.();
+							nativeEngine = renderer;
+							resolvedBackend = 'webgpu';
+						} catch {
+							if (rt.WebGLRenderer) {
+								nativeEngine = new rt.WebGLRenderer({ canvas, antialias });
+								resolvedBackend = 'webgl2';
+							}
+						}
 					} else if (rt.WebGLRenderer) {
 						nativeEngine = new rt.WebGLRenderer({ canvas, antialias });
+						resolvedBackend = 'webgl2';
 					} else if (rt.WebGPURenderer) {
 						const renderer = new rt.WebGPURenderer({ canvas, antialias, forceWebGL: true });
 						await renderer.init?.();
 						nativeEngine = renderer;
+						resolvedBackend = 'webgl2';
 					}
+					const w = canvas.clientWidth || 720;
+					const h = canvas.clientHeight || 480;
+					(
+						nativeEngine as { setSize?: (w: number, h: number, s?: boolean) => void } | undefined
+					)?.setSize?.(w, h, false);
+
 					const nativeScene = new rt.Scene();
-					return { nativeEngine, nativeScene };
+					if (rt.Color) {
+						nativeScene.background = new rt.Color('#060a14');
+					}
+					return { nativeEngine, nativeScene, resolvedBackend };
 				} catch {
 					// Fall back to software projection metadata handle
 				}
@@ -185,14 +280,15 @@ const scene = new THREE.Scene();`,
 			if (rt && scene && typeof scene.add === 'function') {
 				let obj: object | undefined;
 				let geom: { dispose?: () => void } | undefined;
-				let mat: { dispose?: () => void } | undefined;
+				let mat: ThreeMaterialLike | undefined;
+				let tex: { dispose?: () => void } | undefined;
 
 				if (
 					(descriptor.type === 'mesh' ||
 						descriptor.type === 'rigidbody' ||
 						descriptor.type === 'asset') &&
 					rt.Mesh &&
-					(rt.MeshStandardMaterial || rt.ShaderMaterial)
+					(rt.MeshPhysicalMaterial || rt.MeshStandardMaterial || rt.ShaderMaterial)
 				) {
 					const geomMap: Record<string, (new () => { dispose?: () => void }) | undefined> = {
 						box: rt.BoxGeometry,
@@ -206,45 +302,150 @@ const scene = new THREE.Scene();`,
 					geom = GeomCtor ? new GeomCtor() : undefined;
 					if (descriptor.props.shader && rt.ShaderMaterial) {
 						const tslBinding = createThreeTslBinding(descriptor.props.shader, root.backend);
+						const opacity = descriptor.props.opacity ?? 1;
 						mat = new rt.ShaderMaterial({
-							fragmentShader: tslBinding.source,
-							uniforms: descriptor.props.shader.uniforms ?? {},
+							vertexShader: DEFAULT_THREE_VERTEX_GLSL,
+							fragmentShader: descriptor.props.shader.glsl,
+							uniforms: {
+								uTime: { value: 0 },
+								uShift: { value: 0.4 },
+								uColor: { value: parseHexToVec3(descriptor.props.color) },
+								...(descriptor.props.shader.uniforms ?? {})
+							},
+							transparent: opacity < 1 || descriptor.props.shader.name === 'EnergyShieldFresnel',
 							wireframe: descriptor.props.wireframe ?? false
 						});
-					} else if (rt.MeshStandardMaterial) {
-						mat = new rt.MeshStandardMaterial({
-							color: descriptor.props.color ?? '#38bdf8',
-							wireframe: descriptor.props.wireframe ?? false,
-							metalness: descriptor.props.metalness ?? 0.45,
-							roughness: descriptor.props.roughness ?? 0.35
-						});
+						(mat as Record<string, unknown>).ussgTslBinding = tslBinding;
+					} else {
+						const MatCtor = rt.MeshPhysicalMaterial ?? rt.MeshStandardMaterial;
+						if (MatCtor) {
+							const opacity = descriptor.props.opacity ?? 1;
+							mat = new MatCtor({
+								color: descriptor.props.color ?? '#38bdf8',
+								emissive: descriptor.props.emissive ?? '#000000',
+								wireframe: descriptor.props.wireframe ?? false,
+								metalness: descriptor.props.metalness ?? 0.45,
+								roughness: descriptor.props.roughness ?? 0.35,
+								opacity,
+								transparent: opacity < 1
+							});
+						}
 					}
 					obj = new rt.Mesh(geom, mat);
-					if (
-						descriptor.type === 'asset' &&
-						descriptor.props.assetKind === 'gltf' &&
-						descriptor.props.assetUrl &&
-						rt.GLTFLoader
-					) {
-						const loader = new rt.GLTFLoader();
-						void loader.loadAsync?.(descriptor.props.assetUrl).then((gltf) => {
-							if (gltf?.scene && typeof (obj as { add?: (c: object) => void }).add === 'function') {
-								(obj as { add: (c: object) => void }).add(gltf.scene);
-							}
-						});
+					if (descriptor.type === 'asset' && descriptor.props.assetUrl) {
+						if (descriptor.props.assetKind === 'gltf' && rt.GLTFLoader) {
+							const loader = new rt.GLTFLoader();
+							void loader.loadAsync?.(descriptor.props.assetUrl).then((gltf) => {
+								if (
+									gltf?.scene &&
+									typeof (obj as { add?: (c: object) => void }).add === 'function'
+								) {
+									(obj as { add: (c: object) => void }).add(gltf.scene);
+								}
+							});
+						} else if (descriptor.props.assetKind === 'texture' && rt.TextureLoader && mat) {
+							const loader = new rt.TextureLoader();
+							void loader.loadAsync?.(descriptor.props.assetUrl).then((loaded) => {
+								if (mat) mat.map = loaded;
+							});
+						} else if (descriptor.props.assetKind === 'hdri' && rt.RGBELoader) {
+							const loader = new rt.RGBELoader();
+							void loader.loadAsync?.(descriptor.props.assetUrl).then((envTex) => {
+								scene.environment = envTex;
+							});
+						}
 					}
-				} else if (descriptor.type === 'camera' && rt.PerspectiveCamera) {
-					obj = new rt.PerspectiveCamera(
-						descriptor.props.fov ?? 48,
-						root.canvas.width / Math.max(1, root.canvas.height),
-						descriptor.props.near ?? 0.1,
-						descriptor.props.far ?? 100
-					) as object;
+				} else if (
+					descriptor.type === 'text' &&
+					rt.Sprite &&
+					rt.SpriteMaterial &&
+					rt.CanvasTexture
+				) {
+					const texCanvas =
+						typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
+					if (texCanvas) {
+						texCanvas.width = 512;
+						texCanvas.height = 144;
+						const ctx = texCanvas.getContext('2d');
+						if (ctx) {
+							ctx.clearRect(0, 0, 512, 144);
+							ctx.fillStyle = 'rgba(7, 11, 20, 0.85)';
+							ctx.fillRect(6, 10, 500, 124);
+							ctx.strokeStyle = descriptor.props.color ?? '#22d3ee';
+							ctx.lineWidth = 3;
+							ctx.strokeRect(6, 10, 500, 124);
+							ctx.fillStyle = descriptor.props.color ?? '#f8fafc';
+							ctx.font = '700 30px Inter, system-ui, sans-serif';
+							ctx.textAlign = 'center';
+							ctx.fillText(descriptor.props.text ?? descriptor.name, 256, 62);
+							if (descriptor.props.subtext) {
+								ctx.fillStyle = '#94a3b8';
+								ctx.font = '500 19px JetBrains Mono, monospace';
+								ctx.fillText(descriptor.props.subtext, 256, 104);
+							}
+						}
+						tex = new rt.CanvasTexture(texCanvas);
+						mat = new rt.SpriteMaterial({ map: tex, transparent: true });
+						const sprite = new rt.Sprite(mat);
+						sprite.scale?.set?.(2.6, 0.74, 1);
+						obj = sprite;
+					}
+				} else if (
+					descriptor.type === 'compute' &&
+					rt.Points &&
+					rt.BufferGeometry &&
+					rt.Float32BufferAttribute &&
+					rt.PointsMaterial
+				) {
+					const count = Math.min(1200, descriptor.props.particles ?? 360);
+					const positions = new Float32Array(count * 3);
+					for (let i = 0; i < count; i++) {
+						const angle = (i / count) * Math.PI * 6;
+						const rad = 1.2 + (i % 40) * 0.045;
+						positions[i * 3] = Math.cos(angle) * rad;
+						positions[i * 3 + 1] = ((i % 15) - 7) * 0.08;
+						positions[i * 3 + 2] = Math.sin(angle) * rad;
+					}
+					const pGeom = new rt.BufferGeometry();
+					pGeom.setAttribute?.('position', new rt.Float32BufferAttribute(positions, 3));
+					mat = new rt.PointsMaterial({
+						color: descriptor.props.color ?? '#22d3ee',
+						size: 0.06,
+						transparent: true,
+						opacity: 0.85
+					});
+					geom = pGeom;
+					obj = new rt.Points(pGeom, mat);
+				} else if (descriptor.type === 'camera') {
+					if (descriptor.props.cameraType === 'orthographic' && rt.OrthographicCamera) {
+						obj = new rt.OrthographicCamera(-5, 5, 4, -4, 0.1, 100) as object;
+					} else if (rt.PerspectiveCamera) {
+						const aspect =
+							(root.canvas.clientWidth || root.canvas.width || 720) /
+							Math.max(1, root.canvas.clientHeight || root.canvas.height || 480);
+						const cam = new rt.PerspectiveCamera(
+							descriptor.props.fov ?? 48,
+							aspect,
+							descriptor.props.near ?? 0.1,
+							descriptor.props.far ?? 100
+						);
+						const pos = descriptor.props.position ?? [0, 2.2, 6.4];
+						cam.position?.set?.(pos[0], pos[1], pos[2]);
+						const tgt = descriptor.props.target ?? [0, 0, 0];
+						cam.lookAt?.(tgt[0], tgt[1], tgt[2]);
+						obj = cam as object;
+					}
 				} else if (descriptor.type === 'light') {
+					const intensity = descriptor.props.intensity ?? 1.1;
+					const color = descriptor.props.color ?? '#ffffff';
 					if (descriptor.props.lightType === 'ambient' && rt.AmbientLight) {
-						obj = new rt.AmbientLight('#ffffff', descriptor.props.intensity ?? 0.8);
+						obj = new rt.AmbientLight(color, intensity);
+					} else if (descriptor.props.lightType === 'hemispheric' && rt.HemisphereLight) {
+						obj = new rt.HemisphereLight(color, '#1e293b', intensity);
+					} else if (descriptor.props.lightType === 'point' && rt.PointLight) {
+						obj = new rt.PointLight(color, intensity);
 					} else if (rt.DirectionalLight) {
-						obj = new rt.DirectionalLight('#ffffff', descriptor.props.intensity ?? 1.1);
+						obj = new rt.DirectionalLight(color, intensity);
 					}
 				} else if (descriptor.type === 'group' && rt.Group) {
 					obj = new rt.Group();
@@ -259,9 +460,15 @@ const scene = new THREE.Scene();`,
 					applyThreeTransform(obj, descriptor.props);
 					scene.add(obj);
 					rec.dispose = () => {
-						scene.remove?.(obj);
+						const parentObj = rec.parent as { remove?: (o: object) => void } | undefined;
+						if (parentObj?.remove) {
+							parentObj.remove(obj);
+						} else {
+							scene.remove?.(obj);
+						}
 						geom?.dispose?.();
 						mat?.dispose?.();
+						tex?.dispose?.();
 					};
 					return obj;
 				}
@@ -277,27 +484,151 @@ const scene = new THREE.Scene();`,
 			};
 		},
 
-		onUpdateProp(_root, node) {
-			if (node.nativeHandle) {
-				applyThreeTransform(node.nativeHandle, node.props);
+		onAttachChild(root, parentHandle, childHandle) {
+			if (!parentHandle || !childHandle || typeof parentHandle !== 'object') return;
+			const parentObj = parentHandle as { add?: (c: unknown) => void };
+			if (typeof parentObj.add === 'function') {
+				const scene = root.nativeScene as ThreeSceneLike | undefined;
+				scene?.remove?.(childHandle);
+				parentObj.add(childHandle);
 			}
 		},
 
-		onRenderFrame(root, nodes) {
+		onDetachChild(_root, parentHandle, childHandle) {
+			if (!parentHandle || !childHandle || typeof parentHandle !== 'object') return;
+			const parentObj = parentHandle as { remove?: (c: unknown) => void };
+			parentObj.remove?.(childHandle);
+		},
+
+		onUpdateProp(_root, node) {
+			if (node.nativeHandle) {
+				applyThreeTransform(node.nativeHandle, node.props);
+				const mat = (node.nativeHandle as { material?: ThreeMaterialLike }).material;
+				if (mat) {
+					if (node.props.color) mat.color?.set?.(node.props.color);
+					if (node.props.emissive) mat.emissive?.set?.(node.props.emissive);
+					if (node.props.wireframe !== undefined) mat.wireframe = node.props.wireframe;
+					if (node.props.opacity !== undefined) {
+						mat.opacity = node.props.opacity;
+						mat.transparent = node.props.opacity < 1;
+					}
+					if (node.props.metalness !== undefined) mat.metalness = node.props.metalness;
+					if (node.props.roughness !== undefined) mat.roughness = node.props.roughness;
+				}
+			}
+		},
+
+		onResize(root, width, height) {
+			const renderer = root.nativeEngine as
+				{ setSize?: (w: number, h: number, s?: boolean) => void } | undefined;
+			renderer?.setSize?.(width, height, false);
+
+			const scene = root.nativeScene as ThreeSceneLike | undefined;
+			const aspect = width / Math.max(1, height);
+			for (const child of scene?.children ?? []) {
+				const cam = child as {
+					isPerspectiveCamera?: boolean;
+					aspect?: number;
+					updateProjectionMatrix?: () => void;
+				};
+				if (cam.isPerspectiveCamera) {
+					cam.aspect = aspect;
+					cam.updateProjectionMatrix?.();
+				}
+			}
+		},
+
+		onRenderFrame(root, nodes, elapsed, dt, orbit): Partial<RenderPassStats> | void {
 			let activeCamera: unknown = null;
+			let computeParticles = 0;
+
 			for (const n of nodes) {
+				if (n.props.visible === false) continue;
+
 				if (n.type === 'camera' && n.nativeHandle) {
 					activeCamera = n.nativeHandle;
+					const cam = n.nativeHandle as {
+						position?: { set?: (x: number, y: number, z: number) => void };
+						lookAt?: (x: number, y: number, z: number) => void;
+					};
+					const r = orbit.distance;
+					const cx = Math.sin(orbit.yaw) * Math.cos(orbit.pitch) * r;
+					const cy = Math.sin(orbit.pitch) * r + 0.6;
+					const cz = Math.cos(orbit.yaw) * Math.cos(orbit.pitch) * r;
+					cam.position?.set?.(cx, cy, cz);
+					const tgt = n.props.target ?? [0, 0, 0];
+					cam.lookAt?.(tgt[0], tgt[1], tgt[2]);
 				}
+
+				if (n.props.autoRotate && n.type !== 'rigidbody') {
+					const rot = n.props.rotation ?? [0, 0, 0];
+					const speed = n.props.rotationSpeed ?? 0.65;
+					n.props.rotation = [rot[0], rot[1] + dt * speed, rot[2]];
+					if (n.nativeHandle) {
+						applyThreeTransform(n.nativeHandle, n.props);
+					}
+				}
+
 				if (n.nativeHandle && (n.type === 'rigidbody' || n.props.physics?.enabled)) {
 					applyThreeTransform(n.nativeHandle, n.props);
 				}
+
+				if (n.nativeHandle && typeof n.nativeHandle === 'object') {
+					const mat = (n.nativeHandle as { material?: ThreeMaterialLike }).material;
+					if (mat?.uniforms?.uTime) {
+						mat.uniforms.uTime.value = elapsed;
+					}
+
+					if (n.type === 'compute') {
+						const ptsObj = n.nativeHandle as {
+							geometry?: {
+								getAttribute?: (
+									name: string
+								) => { array?: Float32Array; needsUpdate?: boolean } | undefined;
+							};
+							rotation?: { y: number };
+						};
+						const posAttr = ptsObj.geometry?.getAttribute?.('position');
+						if (posAttr?.array) {
+							const arr = posAttr.array;
+							const count = Math.floor(arr.length / 3);
+							computeParticles += count;
+							const speedMul = n.props.speed ?? 1;
+							const mode = n.props.computeMode ?? 'galaxy';
+							for (let i = 0; i < count; i++) {
+								const t = elapsed * 0.45 * speedMul + i * 0.14;
+								const rad = 1.15 + (i % 35) * 0.055;
+								if (mode === 'wave') {
+									arr[i * 3 + 1] = Math.sin(arr[i * 3] * 1.6 + elapsed * 2.2) * 0.45;
+								} else if (mode === 'vortex') {
+									arr[i * 3] = Math.cos(t * 1.4) * rad;
+									arr[i * 3 + 2] = Math.sin(t * 1.4) * rad;
+									arr[i * 3 + 1] = Math.sin(t * 2.1) * 0.65;
+								} else {
+									arr[i * 3] = Math.cos(t) * rad;
+									arr[i * 3 + 2] = Math.sin(t) * rad;
+								}
+							}
+							posAttr.needsUpdate = true;
+						}
+					}
+				}
 			}
+
 			const renderer = root.nativeEngine as
-				{ render?: (scene: unknown, camera: unknown) => void } | undefined;
+				| {
+						render?: (scene: unknown, camera: unknown) => void;
+						info?: { render?: { calls?: number; triangles?: number } };
+				  }
+				| undefined;
 			if (renderer?.render && root.nativeScene && activeCamera) {
 				renderer.render(root.nativeScene, activeCamera);
 			}
+			return {
+				drawCalls: renderer?.info?.render?.calls ?? Math.max(1, nodes.length),
+				triangles: renderer?.info?.render?.triangles ?? nodes.length * 180,
+				computeParticles
+			};
 		},
 
 		onRaycast(root, nodes, normX, normY) {

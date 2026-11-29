@@ -1,6 +1,7 @@
 import type {
 	AdapterRootHandle,
 	RenderAdapter,
+	RenderPassStats,
 	ResolvedBackend,
 	SceneNodeDescriptor,
 	Vec3
@@ -13,18 +14,26 @@ export interface BabylonRuntimeNamespace {
 		new (
 			canvas: HTMLCanvasElement,
 			options?: Record<string, unknown>
-		): { initAsync?: () => Promise<void>; dispose?: () => void };
+		): {
+			initAsync?: () => Promise<void>;
+			resize?: () => void;
+			dispose?: () => void;
+		};
 		IsSupportedAsync?: Promise<boolean>;
 	};
 	Engine?: new (
 		canvas: HTMLCanvasElement,
 		antialias?: boolean,
 		options?: Record<string, unknown>
-	) => { dispose?: () => void };
+	) => { resize?: () => void; dispose?: () => void };
 	Scene?: new (engine: unknown) => {
+		clearColor?: unknown;
+		environmentTexture?: unknown;
+		activeCamera?: unknown;
 		render?: () => void;
 		dispose?: () => void;
 		meshes?: unknown[];
+		getActiveMeshes?: () => { length: number };
 		pick?: (
 			x: number,
 			y: number
@@ -39,16 +48,66 @@ export interface BabylonRuntimeNamespace {
 		string,
 		(name: string, options: Record<string, unknown>, scene: unknown) => object
 	>;
+	TransformNode?: new (name: string, scene: unknown) => object;
+	ArcRotateCamera?: new (
+		name: string,
+		alpha: number,
+		beta: number,
+		radius: number,
+		target: unknown,
+		scene: unknown
+	) => Record<string, unknown>;
+	FreeCamera?: new (name: string, position: unknown, scene: unknown) => Record<string, unknown>;
+	HemisphericLight?: new (
+		name: string,
+		direction: unknown,
+		scene: unknown
+	) => Record<string, unknown>;
+	DirectionalLight?: new (
+		name: string,
+		direction: unknown,
+		scene: unknown
+	) => Record<string, unknown>;
+	PointLight?: new (name: string, position: unknown, scene: unknown) => Record<string, unknown>;
+	ShadowGenerator?: new (
+		mapSize: number,
+		light: unknown
+	) => {
+		addShadowCaster?: (mesh: unknown, includeDescendants?: boolean) => void;
+		dispose?: () => void;
+	};
 	Vector3?: new (x: number, y: number, z: number) => unknown;
 	Color3?: { FromHexString?: (hex: string) => unknown };
-	StandardMaterial?: new (name: string, scene: unknown) => object;
+	Color4?: new (r: number, g: number, b: number, a: number) => unknown;
+	StandardMaterial?: new (name: string, scene: unknown) => Record<string, unknown>;
+	PBRMaterial?: new (name: string, scene: unknown) => Record<string, unknown>;
 	ShaderMaterial?: new (
 		name: string,
 		scene: unknown,
 		shaderPath: unknown,
 		options?: Record<string, unknown>
-	) => object;
+	) => {
+		setFloat?: (name: string, val: number) => void;
+		setColor3?: (name: string, color: unknown) => void;
+		dispose?: () => void;
+	};
 	Effect?: { ShadersStore?: Record<string, string> };
+	Texture?: new (url: string, scene: unknown) => object;
+	CubeTexture?: {
+		new (url: string, scene: unknown): object;
+		CreateFromPrefilteredData?: (url: string, scene: unknown) => object;
+	};
+	DynamicTexture?: new (
+		name: string,
+		options: { width: number; height: number },
+		scene: unknown,
+		generateMipMaps?: boolean
+	) => {
+		hasAlpha?: boolean;
+		getContext?: () => CanvasRenderingContext2D | null;
+		update?: () => void;
+		dispose?: () => void;
+	};
 	SceneLoader?: {
 		ImportMeshAsync?: (
 			meshNames: string,
@@ -89,6 +148,19 @@ export type BabylonProxyClass =
 	| 'StandardMaterial'
 	| 'PBRMaterial'
 	| 'NodeMaterial';
+
+const DEFAULT_BABYLON_VERTEX_GLSL = `precision highp float;
+attribute vec3 position;
+attribute vec3 normal;
+attribute vec2 uv;
+uniform mat4 worldViewProjection;
+varying vec3 vNormal;
+varying vec2 vUv;
+void main(void) {
+  vNormal = normal;
+  vUv = uv;
+  gl_Position = worldViewProjection * vec4(position, 1.0);
+}`;
 
 function resolveBabylonRuntime(
 	explicit?: BabylonRuntimeNamespace
@@ -132,6 +204,40 @@ function applyBabylonTransform(handle: unknown, props: SceneNodeDescriptor['prop
 	if (typeof node.setEnabled === 'function') {
 		(node.setEnabled as (enabled: boolean) => void)(props.visible !== false);
 	}
+	if (props.opacity !== undefined && 'visibility' in node) {
+		node.visibility = props.opacity;
+	}
+}
+
+function updateBabylonMaterialProps(
+	handle: unknown,
+	props: SceneNodeDescriptor['props'],
+	rt?: BabylonRuntimeNamespace
+): void {
+	if (!handle || typeof handle !== 'object') return;
+	const mat = (handle as { material?: Record<string, unknown> }).material;
+	if (!mat) return;
+
+	if (props.color && rt?.Color3?.FromHexString) {
+		const c = rt.Color3.FromHexString(props.color);
+		if ('albedoColor' in mat) mat.albedoColor = c;
+		if ('diffuseColor' in mat) mat.diffuseColor = c;
+	}
+	if (props.emissive && rt?.Color3?.FromHexString && 'emissiveColor' in mat) {
+		mat.emissiveColor = rt.Color3.FromHexString(props.emissive);
+	}
+	if (props.wireframe !== undefined && 'wireframe' in mat) {
+		mat.wireframe = props.wireframe;
+	}
+	if (props.opacity !== undefined && 'alpha' in mat) {
+		mat.alpha = props.opacity;
+	}
+	if (props.metalness !== undefined && 'metallic' in mat) {
+		mat.metallic = props.metalness;
+	}
+	if (props.roughness !== undefined && 'roughness' in mat) {
+		mat.roughness = props.roughness;
+	}
 }
 
 /**
@@ -155,7 +261,7 @@ export function injectBabylonScene<TResult, TArgs extends unknown[] = unknown[]>
 /**
  * Creates a Babylon.js 9.0+ WebGPU-first adapter with explicit `WebGPUEngine.IsSupportedAsync`
  * capability check, live runtime bridge (`options.runtime` or `globalThis.BABYLON`),
- * and clean WebGL2 Engine fallback.
+ * PBR/Shader/DynamicTexture/Shadow hooks, and clean WebGL2 Engine fallback.
  */
 export function createBabylonAdapter(options: BabylonAdapterOptions = {}): RenderAdapter {
 	const antialias = options.antialias ?? true;
@@ -184,16 +290,26 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 					if (useWebGpu && rt.WebGPUEngine?.IsSupportedAsync) {
 						useWebGpu = await rt.WebGPUEngine.IsSupportedAsync;
 					}
-					const nativeEngine =
-						useWebGpu && rt.WebGPUEngine
-							? await (async () => {
-									const e = new rt.WebGPUEngine!(canvas, { antialias });
-									await e.initAsync?.();
-									return e;
-								})()
-							: new rt.Engine!(canvas, antialias);
+					let nativeEngine: unknown;
+					let resolvedBackend: ResolvedBackend = backend;
+					if (useWebGpu && rt.WebGPUEngine) {
+						const e = new rt.WebGPUEngine(canvas, { antialias });
+						await e.initAsync?.();
+						nativeEngine = e;
+						resolvedBackend = 'webgpu';
+					} else if (rt.Engine) {
+						nativeEngine = new rt.Engine(canvas, antialias);
+						resolvedBackend = 'webgl2';
+					} else if (rt.WebGPUEngine) {
+						const e = new rt.WebGPUEngine(canvas, { antialias });
+						await e.initAsync?.();
+						nativeEngine = e;
+					}
 					const nativeScene = new rt.Scene(nativeEngine);
-					return { nativeEngine, nativeScene };
+					if (rt.Color4) {
+						nativeScene.clearColor = new rt.Color4(0.024, 0.039, 0.078, 1);
+					}
+					return { nativeEngine, nativeScene, resolvedBackend };
 				} catch {
 					// Fall back to unified software projection metadata handle
 				}
@@ -223,6 +339,174 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 				'render' in root.nativeScene;
 
 			if (rt && isLiveScene) {
+				const vec3 = (x: number, y: number, z: number) =>
+					rt.Vector3 ? new rt.Vector3(x, y, z) : { x, y, z };
+
+				// 1. Live Camera
+				if (descriptor.type === 'camera') {
+					const pos = descriptor.props.position ?? [0, 2.2, 6.4];
+					const tgt = descriptor.props.target ?? [0, 0, 0];
+					const targetVec = vec3(tgt[0], tgt[1], tgt[2]);
+					let cam: Record<string, unknown> | undefined;
+
+					if (rt.ArcRotateCamera) {
+						const dx = pos[0] - tgt[0];
+						const dy = pos[1] - tgt[1];
+						const dz = pos[2] - tgt[2];
+						const radius = Math.max(1.5, Math.hypot(dx, dy, dz));
+						const alpha = Math.atan2(dz, dx);
+						const beta = Math.acos(Math.max(-0.98, Math.min(0.98, dy / radius)));
+						cam = new rt.ArcRotateCamera(
+							descriptor.name,
+							alpha,
+							beta,
+							radius,
+							targetVec,
+							root.nativeScene
+						);
+					} else if (rt.FreeCamera) {
+						cam = new rt.FreeCamera(
+							descriptor.name,
+							vec3(pos[0], pos[1], pos[2]),
+							root.nativeScene
+						);
+						if (typeof cam.setTarget === 'function') {
+							(cam.setTarget as (t: unknown) => void)(targetVec);
+						}
+					}
+
+					if (cam) {
+						if (descriptor.props.fov) {
+							cam.fov = (descriptor.props.fov * Math.PI) / 180;
+						}
+						(root.nativeScene as { activeCamera?: unknown }).activeCamera = cam;
+						return cam;
+					}
+				}
+
+				// 2. Live Lights
+				if (descriptor.type === 'light') {
+					const dir = descriptor.props.direction ?? [0.6, 0.85, 0.7];
+					const pos = descriptor.props.position ?? [3, 5, 4];
+					let light: Record<string, unknown> | undefined;
+
+					if (descriptor.props.lightType === 'directional' && rt.DirectionalLight) {
+						light = new rt.DirectionalLight(
+							descriptor.name,
+							vec3(-dir[0], -dir[1], -dir[2]),
+							root.nativeScene
+						);
+					} else if (descriptor.props.lightType === 'point' && rt.PointLight) {
+						light = new rt.PointLight(
+							descriptor.name,
+							vec3(pos[0], pos[1], pos[2]),
+							root.nativeScene
+						);
+					} else if (rt.HemisphericLight) {
+						light = new rt.HemisphericLight(
+							descriptor.name,
+							vec3(dir[0], dir[1], dir[2]),
+							root.nativeScene
+						);
+					}
+
+					if (light) {
+						light.intensity = descriptor.props.intensity ?? 1.05;
+						if (descriptor.props.color && rt.Color3?.FromHexString) {
+							light.diffuse = rt.Color3.FromHexString(descriptor.props.color);
+						}
+						return light;
+					}
+				}
+
+				// 3. Live Group hierarchy container
+				if (descriptor.type === 'group' && rt.TransformNode) {
+					const groupNode = new rt.TransformNode(descriptor.name, root.nativeScene);
+					applyBabylonTransform(groupNode, descriptor.props);
+					return groupNode;
+				}
+
+				// 4. Live Billboarded <Text> DynamicTexture
+				if (descriptor.type === 'text' && rt.MeshBuilder?.CreatePlane) {
+					const plane = rt.MeshBuilder.CreatePlane(
+						descriptor.name,
+						{ width: 2.6, height: 0.78 },
+						root.nativeScene
+					) as Record<string, unknown>;
+					applyBabylonTransform(plane, descriptor.props);
+					plane.billboardMode = 7;
+
+					let dynTex: { dispose?: () => void } | undefined;
+					let txtMat: { dispose?: () => void } | undefined;
+					if (rt.DynamicTexture && rt.StandardMaterial) {
+						dynTex = new rt.DynamicTexture(
+							`${descriptor.name}_tex`,
+							{ width: 512, height: 154 },
+							root.nativeScene,
+							true
+						);
+						const texRec = dynTex as {
+							hasAlpha?: boolean;
+							getContext?: () => CanvasRenderingContext2D | null;
+							update?: () => void;
+						};
+						texRec.hasAlpha = true;
+						const ctx = texRec.getContext?.();
+						if (ctx) {
+							ctx.clearRect(0, 0, 512, 154);
+							ctx.fillStyle = 'rgba(7, 11, 20, 0.84)';
+							ctx.fillRect(8, 12, 496, 130);
+							ctx.strokeStyle = descriptor.props.color ?? '#22d3ee';
+							ctx.lineWidth = 3;
+							ctx.strokeRect(8, 12, 496, 130);
+							ctx.fillStyle = descriptor.props.color ?? '#f8fafc';
+							ctx.font = '700 32px Inter, system-ui, sans-serif';
+							ctx.textAlign = 'center';
+							ctx.fillText(descriptor.props.text ?? descriptor.name, 256, 68);
+							if (descriptor.props.subtext) {
+								ctx.fillStyle = '#94a3b8';
+								ctx.font = '500 20px JetBrains Mono, monospace';
+								ctx.fillText(descriptor.props.subtext, 256, 112);
+							}
+							texRec.update?.();
+						}
+
+						const mat = new rt.StandardMaterial(`${descriptor.name}_mat`, root.nativeScene);
+						mat.diffuseTexture = dynTex;
+						mat.emissiveTexture = dynTex;
+						mat.disableLighting = true;
+						mat.backFaceCulling = false;
+						txtMat = mat as { dispose?: () => void };
+						plane.material = mat;
+					}
+
+					const baseDispose = plane.dispose as (() => void) | undefined;
+					plane.dispose = () => {
+						dynTex?.dispose?.();
+						txtMat?.dispose?.();
+						baseDispose?.call(plane);
+					};
+					return plane;
+				}
+
+				// 5. Environment / Texture <Asset>
+				if (descriptor.type === 'asset' && descriptor.props.assetUrl) {
+					const sceneObj = root.nativeScene as { environmentTexture?: unknown };
+					if (descriptor.props.assetKind === 'hdri' && rt.CubeTexture) {
+						try {
+							sceneObj.environmentTexture = rt.CubeTexture.CreateFromPrefilteredData
+								? rt.CubeTexture.CreateFromPrefilteredData(
+										descriptor.props.assetUrl,
+										root.nativeScene
+									)
+								: new rt.CubeTexture(descriptor.props.assetUrl, root.nativeScene);
+						} catch {
+							// Ignore invalid/mock environment URL in offline mode
+						}
+					}
+				}
+
+				// 6. Live Mesh / RigidBody / GLTF Asset / Proxy
 				const geomMethodMap: Record<string, string> = {
 					box: 'CreateBox',
 					sphere: 'CreateSphere',
@@ -240,57 +524,98 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 				if (rt.MeshBuilder && builderKey && typeof rt.MeshBuilder[builderKey] === 'function') {
 					nativeObj = injectBabylonScene(
 						rt.MeshBuilder[builderKey],
-						[descriptor.name, { size: 1, diameter: 1 }],
+						[descriptor.name, { size: 1, diameter: 1, radius: 0.65 }],
 						root.nativeScene
 					);
 				} else if (typeof rt[className] === 'function') {
 					const pos = descriptor.props.position ?? [0, 0, 0];
-					const arg = rt.Vector3 ? new rt.Vector3(pos[0], pos[1], pos[2]) : {};
 					nativeObj = injectBabylonScene(
 						rt[className] as (...args: unknown[]) => unknown,
-						[descriptor.name, arg],
+						[descriptor.name, vec3(pos[0], pos[1], pos[2])],
 						root.nativeScene
 					);
+				} else if (descriptor.type === 'compute' && rt.TransformNode) {
+					nativeObj = new rt.TransformNode(descriptor.name, root.nativeScene);
 				}
 
 				if (nativeObj) {
 					applyBabylonTransform(nativeObj, descriptor.props);
 
-					// Bind ShaderMaterial or StandardMaterial on live Babylon meshes
 					let createdMaterial: { dispose?: () => void } | undefined;
 					if (descriptor.props.shader && rt.ShaderMaterial) {
 						const shaderName = descriptor.props.shader.name ?? `ussg_${descriptor.id}`;
 						if (rt.Effect?.ShadersStore) {
+							rt.Effect.ShadersStore[`${shaderName}VertexShader`] = DEFAULT_BABYLON_VERTEX_GLSL;
 							rt.Effect.ShadersStore[`${shaderName}FragmentShader`] =
 								root.backend === 'webgpu'
 									? descriptor.props.shader.wgsl
 									: descriptor.props.shader.glsl;
 						}
-						createdMaterial = new rt.ShaderMaterial(
+						const shaderMat = new rt.ShaderMaterial(
 							`${descriptor.name}_mat`,
 							root.nativeScene,
-							{ fragment: shaderName },
+							{ vertex: shaderName, fragment: shaderName },
 							{
 								attributes: ['position', 'normal', 'uv'],
-								uniforms: ['worldViewProjection', 'uTime', 'uColor']
+								uniforms: ['worldViewProjection', 'uTime', 'uColor', 'uShift']
 							}
-						) as { dispose?: () => void };
-						(nativeObj as Record<string, unknown>).material = createdMaterial;
-					} else if (descriptor.props.color && rt.StandardMaterial) {
-						const stdMat = new rt.StandardMaterial(`${descriptor.name}_std`, root.nativeScene);
-						if (rt.Color3?.FromHexString) {
-							(stdMat as Record<string, unknown>).diffuseColor = rt.Color3.FromHexString(
-								descriptor.props.color
-							);
+						);
+						shaderMat.setFloat?.('uTime', 0);
+						if (descriptor.props.color && rt.Color3?.FromHexString) {
+							shaderMat.setColor3?.('uColor', rt.Color3.FromHexString(descriptor.props.color));
+						}
+						createdMaterial = shaderMat;
+						(nativeObj as Record<string, unknown>).material = shaderMat;
+					} else if (
+						rt.PBRMaterial &&
+						(descriptor.props.metalness !== undefined || descriptor.props.roughness !== undefined)
+					) {
+						const pbr = new rt.PBRMaterial(`${descriptor.name}_pbr`, root.nativeScene);
+						pbr.metallic = descriptor.props.metalness ?? 0.45;
+						pbr.roughness = descriptor.props.roughness ?? 0.35;
+						if (descriptor.props.color && rt.Color3?.FromHexString) {
+							pbr.albedoColor = rt.Color3.FromHexString(descriptor.props.color);
+						}
+						if (descriptor.props.emissive && rt.Color3?.FromHexString) {
+							pbr.emissiveColor = rt.Color3.FromHexString(descriptor.props.emissive);
 						}
 						if (descriptor.props.wireframe !== undefined) {
-							(stdMat as Record<string, unknown>).wireframe = descriptor.props.wireframe;
+							pbr.wireframe = descriptor.props.wireframe;
+						}
+						if (descriptor.props.opacity !== undefined) {
+							pbr.alpha = descriptor.props.opacity;
+						}
+						if (
+							descriptor.type === 'asset' &&
+							descriptor.props.assetKind === 'texture' &&
+							descriptor.props.assetUrl &&
+							rt.Texture
+						) {
+							pbr.albedoTexture = new rt.Texture(descriptor.props.assetUrl, root.nativeScene);
+						}
+						createdMaterial = pbr as { dispose?: () => void };
+						(nativeObj as Record<string, unknown>).material = pbr;
+					} else if (
+						(descriptor.props.color || descriptor.props.wireframe) &&
+						rt.StandardMaterial
+					) {
+						const stdMat = new rt.StandardMaterial(`${descriptor.name}_std`, root.nativeScene);
+						if (descriptor.props.color && rt.Color3?.FromHexString) {
+							stdMat.diffuseColor = rt.Color3.FromHexString(descriptor.props.color);
+						}
+						if (descriptor.props.emissive && rt.Color3?.FromHexString) {
+							stdMat.emissiveColor = rt.Color3.FromHexString(descriptor.props.emissive);
+						}
+						if (descriptor.props.wireframe !== undefined) {
+							stdMat.wireframe = descriptor.props.wireframe;
+						}
+						if (descriptor.props.opacity !== undefined) {
+							stdMat.alpha = descriptor.props.opacity;
 						}
 						createdMaterial = stdMat as { dispose?: () => void };
-						(nativeObj as Record<string, unknown>).material = createdMaterial;
+						(nativeObj as Record<string, unknown>).material = stdMat;
 					}
 
-					// Trigger native GLTF SceneLoader import for <Asset kind="gltf"> nodes
 					if (
 						descriptor.type === 'asset' &&
 						descriptor.props.assetKind === 'gltf' &&
@@ -331,20 +656,90 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 			);
 		},
 
-		onUpdateProp(_root, node) {
-			if (node.nativeHandle) {
-				applyBabylonTransform(node.nativeHandle, node.props);
+		onAttachChild(_root, parentHandle, childHandle) {
+			if (!parentHandle || !childHandle || typeof childHandle !== 'object') return;
+			if ('parent' in childHandle) {
+				(childHandle as { parent?: unknown }).parent = parentHandle;
 			}
 		},
 
-		onRenderFrame(root, nodes) {
+		onDetachChild(_root, _parentHandle, childHandle) {
+			if (!childHandle || typeof childHandle !== 'object') return;
+			if ('parent' in childHandle) {
+				(childHandle as { parent?: unknown }).parent = null;
+			}
+		},
+
+		onUpdateProp(_root, node) {
+			if (node.nativeHandle) {
+				applyBabylonTransform(node.nativeHandle, node.props);
+				updateBabylonMaterialProps(
+					node.nativeHandle,
+					node.props,
+					resolveBabylonRuntime(options.runtime)
+				);
+			}
+		},
+
+		onResize(root) {
+			const engine = root.nativeEngine as { resize?: () => void } | undefined;
+			engine?.resize?.();
+		},
+
+		onRenderFrame(root, nodes, elapsed, dt, orbit): Partial<RenderPassStats> | void {
+			let meshCount = 0;
 			for (const n of nodes) {
+				if (n.props.visible === false) continue;
+
+				if (n.props.autoRotate && n.type !== 'rigidbody') {
+					const rot = n.props.rotation ?? [0, 0, 0];
+					const speed = n.props.rotationSpeed ?? 0.65;
+					n.props.rotation = [rot[0], rot[1] + dt * speed, rot[2]];
+					if (n.nativeHandle) {
+						applyBabylonTransform(n.nativeHandle, n.props);
+					}
+				}
+
 				if (n.nativeHandle && (n.type === 'rigidbody' || n.props.physics?.enabled)) {
 					applyBabylonTransform(n.nativeHandle, n.props);
 				}
+
+				if (n.nativeHandle && typeof n.nativeHandle === 'object') {
+					const mat = (
+						n.nativeHandle as { material?: { setFloat?: (k: string, v: number) => void } }
+					).material;
+					mat?.setFloat?.('uTime', elapsed);
+
+					if (n.type === 'camera' && 'alpha' in n.nativeHandle && 'beta' in n.nativeHandle) {
+						const cam = n.nativeHandle as { alpha: number; beta: number; radius: number };
+						cam.alpha = -orbit.yaw + Math.PI * 0.5;
+						cam.beta = Math.max(0.2, Math.min(Math.PI - 0.2, Math.PI * 0.5 - orbit.pitch));
+						cam.radius = orbit.distance;
+					}
+				}
+
+				if (
+					n.type === 'mesh' ||
+					n.type === 'rigidbody' ||
+					n.type === 'asset' ||
+					n.type === 'proxy'
+				) {
+					meshCount += 1;
+				}
 			}
-			const scene = root.nativeScene as { render?: () => void } | undefined;
+
+			const scene = root.nativeScene as
+				| {
+						render?: () => void;
+						getActiveMeshes?: () => { length: number };
+				  }
+				| undefined;
 			scene?.render?.();
+			const activeLen = scene?.getActiveMeshes?.().length ?? meshCount;
+			return {
+				drawCalls: Math.max(1, activeLen),
+				triangles: activeLen * 240
+			};
 		},
 
 		onRaycast(root, nodes, normX, normY, width, height) {

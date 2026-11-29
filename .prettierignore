@@ -7,3 +7,6 @@ bun.lockb
 
 # Miscellaneous
 /static/
+/templates/**/.svelte-kit/
+/templates/**/node_modules/
+/templates/**/dist/

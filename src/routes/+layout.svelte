@@ -1,5 +1,7 @@
 <script lang="ts">
 	import './layout.css';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import favicon from './favicon.svg';
 	import {
 		CommandPalette,
@@ -42,6 +44,14 @@
 			icon: 'cube',
 			group: 'Interactive',
 			onSelect: () => jumpTo('studio')
+		},
+		{
+			id: 'native-demos',
+			label: 'Live Native Engine Demos',
+			description: 'Run real Three.js, PixiJS v8 & Babylon.js 9 runtimes in browser',
+			icon: 'bolt',
+			group: 'Interactive',
+			onSelect: () => void goto(resolve('/demos'))
 		},
 		{
 			id: 'architecture',

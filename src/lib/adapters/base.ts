@@ -30,15 +30,40 @@ export interface EngineAdapterConfig {
 		canvas: HTMLCanvasElement,
 		backend: ResolvedBackend,
 		sharedGpuDevice: unknown
-	) => Promise<{ nativeEngine?: unknown; nativeScene?: unknown }>;
+	) => Promise<{
+		nativeEngine?: unknown;
+		nativeScene?: unknown;
+		resolvedBackend?: ResolvedBackend;
+	}>;
 	onCreateNode?: (root: AdapterRootHandle, descriptor: SceneNodeDescriptor) => unknown;
+	onAttachChild?: (
+		root: AdapterRootHandle,
+		parentHandle: unknown,
+		childHandle: unknown,
+		parentId: string | null,
+		childId: string
+	) => void;
+	onDetachChild?: (
+		root: AdapterRootHandle,
+		parentHandle: unknown,
+		childHandle: unknown,
+		parentId: string | null,
+		childId: string
+	) => void;
 	onUpdateProp?: (
 		root: AdapterRootHandle,
 		node: SceneNodeDescriptor,
 		key: string,
 		value: unknown
 	) => void;
-	onRenderFrame?: (root: AdapterRootHandle, nodes: SceneNodeDescriptor[], elapsed: number) => void;
+	onResize?: (root: AdapterRootHandle, width: number, height: number, dpr: number) => void;
+	onRenderFrame?: (
+		root: AdapterRootHandle,
+		nodes: SceneNodeDescriptor[],
+		elapsed: number,
+		dt: number,
+		orbit: CanvasRenderContextState['orbit']
+	) => Partial<RenderPassStats> | void;
 	onRaycast?: (
 		root: AdapterRootHandle,
 		nodes: SceneNodeDescriptor[],
@@ -48,6 +73,12 @@ export interface EngineAdapterConfig {
 		height: number
 	) => RaycastHit | null;
 }
+
+const DEFAULT_ORBIT: CanvasRenderContextState['orbit'] = {
+	yaw: 0.52,
+	pitch: 0.32,
+	distance: 6.4
+};
 
 const ROOT_CONTEXT_MAP = new WeakMap<AdapterRootHandle, CanvasRenderContextState>();
 
@@ -88,6 +119,16 @@ export function syncRootInteractiveState(
 export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 	let elapsedTracker = 0;
 	const computeRunner = new WebGPUComputeRunner();
+	const nodeHandlesByRoot = new WeakMap<AdapterRootHandle, Map<string, unknown>>();
+
+	const getHandlesMap = (root: AdapterRootHandle): Map<string, unknown> => {
+		let map = nodeHandlesByRoot.get(root);
+		if (!map) {
+			map = new Map();
+			nodeHandlesByRoot.set(root, map);
+		}
+		return map;
+	};
 
 	return {
 		id: config.id,
@@ -100,16 +141,26 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 			canvas: HTMLCanvasElement,
 			options: { backend: BackendPreference; sharedGpuDevice?: unknown }
 		): Promise<AdapterRootHandle> {
-			const resolvedBackend: ResolvedBackend = options.backend === 'webgl2' ? 'webgl2' : 'webgpu';
+			const initialBackend: ResolvedBackend = options.backend === 'webgl2' ? 'webgl2' : 'webgpu';
 			const sharedGpuDevice =
 				options.sharedGpuDevice ??
-				(resolvedBackend === 'webgpu'
+				(initialBackend === 'webgpu'
 					? { label: `${config.id}:SharedGPUDevice`, vendor: 'USSG-WebGPU' }
 					: null);
 
+			const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+			const rect = canvas.getBoundingClientRect();
+			const width = Math.max(300, Math.round(rect.width || canvas.clientWidth || 720));
+			const height = Math.max(240, Math.round(rect.height || canvas.clientHeight || 480));
+
+			canvas.width = Math.round(width * dpr);
+			canvas.height = Math.round(height * dpr);
+
 			const hooks = config.onCreateRoot
-				? await config.onCreateRoot(canvas, resolvedBackend, sharedGpuDevice)
+				? await config.onCreateRoot(canvas, initialBackend, sharedGpuDevice)
 				: {};
+
+			const resolvedBackend = hooks.resolvedBackend ?? initialBackend;
 
 			const handle: AdapterRootHandle = {
 				engineId: config.id,
@@ -119,14 +170,6 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 				nativeEngine: hooks.nativeEngine,
 				nativeScene: hooks.nativeScene
 			};
-
-			const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-			const rect = canvas.getBoundingClientRect();
-			const width = Math.max(300, Math.round(rect.width || canvas.clientWidth || 720));
-			const height = Math.max(240, Math.round(rect.height || canvas.clientHeight || 480));
-
-			canvas.width = Math.round(width * dpr);
-			canvas.height = Math.round(height * dpr);
 
 			// Only request 2D software canvas context when native 3D WebGPU/WebGL engine isn't owning the canvas
 			const nativeOwnsCanvas =
@@ -142,7 +185,7 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 				width,
 				height,
 				dpr,
-				orbit: { yaw: 0.52, pitch: 0.32, distance: 6.4 },
+				orbit: { ...DEFAULT_ORBIT },
 				hoveredNodeId: null,
 				selectedNodeId: null,
 				backend: resolvedBackend,
@@ -153,23 +196,36 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 		},
 
 		createNode(root: AdapterRootHandle, descriptor: SceneNodeDescriptor): unknown {
-			if (config.onCreateNode) {
-				return config.onCreateNode(root, descriptor);
+			const created = config.onCreateNode
+				? config.onCreateNode(root, descriptor)
+				: {
+						engine: config.id,
+						id: descriptor.id,
+						kind: descriptor.type,
+						className: descriptor.proxyClass ?? descriptor.type
+					};
+			getHandlesMap(root).set(descriptor.id, created);
+			return created;
+		},
+
+		appendChild(root: AdapterRootHandle, parentId: string | null, childId: string): void {
+			if (!config.onAttachChild) return;
+			const handles = getHandlesMap(root);
+			const parentHandle = parentId ? handles.get(parentId) : undefined;
+			const childHandle = handles.get(childId);
+			if (childHandle !== undefined) {
+				config.onAttachChild(root, parentHandle, childHandle, parentId, childId);
 			}
-			return {
-				engine: config.id,
-				id: descriptor.id,
-				kind: descriptor.type,
-				className: descriptor.proxyClass ?? descriptor.type
-			};
 		},
 
-		appendChild(): void {
-			// Hierarchy is resolved dynamically from parentId in the unified scene graph
-		},
-
-		removeChild(): void {
-			// Parent link cleared on unregister
+		removeChild(root: AdapterRootHandle, parentId: string | null, childId: string): void {
+			if (!config.onDetachChild) return;
+			const handles = getHandlesMap(root);
+			const parentHandle = parentId ? handles.get(parentId) : undefined;
+			const childHandle = handles.get(childId);
+			if (childHandle !== undefined) {
+				config.onDetachChild(root, parentHandle, childHandle, parentId, childId);
+			}
 		},
 
 		updateProp(
@@ -182,12 +238,13 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 			config.onUpdateProp?.(root, node, key, value);
 		},
 
-		disposeNode(_root: AdapterRootHandle, node: SceneNodeDescriptor): number {
+		disposeNode(root: AdapterRootHandle, node: SceneNodeDescriptor): number {
 			if (node.type === 'compute') {
 				computeRunner.disposeNode(node.id);
 			}
+			getHandlesMap(root).delete(node.id);
 			const handle = node.nativeHandle as
-				{ dispose?: () => void; destroy?: () => void } | undefined;
+				{ dispose?: () => void; destroy?: (opts?: unknown) => void } | undefined;
 			if (handle?.dispose) handle.dispose();
 			if (handle?.destroy) handle.destroy();
 			return node.resourceCount;
@@ -196,7 +253,7 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 		renderPass(
 			root: AdapterRootHandle,
 			nodes: Iterable<SceneNodeDescriptor>,
-			_dt: number,
+			dt: number,
 			elapsed: number,
 			options: { clear: boolean; passIndex: number }
 		): RenderPassStats {
@@ -220,16 +277,32 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 				}
 			}
 
-			config.onRenderFrame?.(root, allNodes, elapsed);
-
 			const state = ROOT_CONTEXT_MAP.get(root);
+			const nativeStats = config.onRenderFrame?.(
+				root,
+				allNodes,
+				elapsed,
+				dt,
+				state?.orbit ?? DEFAULT_ORBIT
+			);
+
 			if (!state) {
 				return {
-					drawCalls: 0,
-					triangles: 0,
-					sprites2D: 0,
-					computeWorkgroups: 0,
-					computeParticles: 0
+					drawCalls: nativeStats?.drawCalls ?? 0,
+					triangles: nativeStats?.triangles ?? 0,
+					sprites2D: nativeStats?.sprites2D ?? 0,
+					computeWorkgroups: nativeStats?.computeWorkgroups ?? 0,
+					computeParticles: nativeStats?.computeParticles ?? 0
+				};
+			}
+
+			if (!state.ctx) {
+				return {
+					drawCalls: nativeStats?.drawCalls ?? Math.max(1, allNodes.length),
+					triangles: nativeStats?.triangles ?? 0,
+					sprites2D: nativeStats?.sprites2D ?? 0,
+					computeWorkgroups: nativeStats?.computeWorkgroups ?? 0,
+					computeParticles: nativeStats?.computeParticles ?? 0
 				};
 			}
 
@@ -275,6 +348,7 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 			state.dpr = dpr;
 			root.canvas.width = Math.round(state.width * dpr);
 			root.canvas.height = Math.round(state.height * dpr);
+			config.onResize?.(root, state.width, state.height, dpr);
 		},
 
 		destroyRoot(root: AdapterRootHandle): void {

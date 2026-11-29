@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { syncRootInteractiveState } from './adapters/base.js';
 import {
 	createBabylonAdapter,
 	injectBabylonScene,
@@ -722,7 +723,7 @@ describe('Native Engine Runtimes & Hardware WebGPU Compute', () => {
 		bAdapter.destroyRoot(bRoot);
 
 		// Pixi native Shader.from + Assets.load
-		const shaderFromSpy = vi.fn(() => ({ compiled: true }));
+		const shaderFromSpy = vi.fn(() => ({ resources: {} }));
 		const assetsLoadSpy = vi.fn(async () => ({}));
 		const pAdapter = createPixiAdapter({
 			runtime: {
@@ -912,5 +913,561 @@ describe('SvelteKit Streaming Asset Pipeline & Threlte Codemod', () => {
 		expect(res.code).not.toContain('onDestroy');
 		expect(res.stats.eventsUpgraded).toBe(1);
 		expect(res.stats.disposalsEliminated).toBeGreaterThanOrEqual(1);
+	});
+});
+
+describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
+	it('handles Babylon ArcRotateCamera, lights, TransformNode hierarchy, PBR/Shader uTime, DynamicTexture Text, and resize', async () => {
+		const shadersStore: Record<string, string> = {};
+		const resizeSpy = vi.fn();
+		const renderSpy = vi.fn();
+		const setFloatSpy = vi.fn();
+		const dynamicFillTextSpy = vi.fn();
+		const dynamicUpdateSpy = vi.fn();
+
+		const mockBabylon: BabylonRuntimeNamespace = {
+			Engine: class {
+				resize = resizeSpy;
+				dispose = vi.fn();
+			},
+			Scene: class {
+				activeCamera: unknown = null;
+				render = renderSpy;
+				dispose = vi.fn();
+				getEngine = () => ({ getDeltaTime: () => 16.67 });
+			},
+			Vector3: class {
+				x: number;
+				y: number;
+				z: number;
+				constructor(x = 0, y = 0, z = 0) {
+					this.x = x;
+					this.y = y;
+					this.z = z;
+				}
+			},
+			Color3: {
+				FromHexString: (hex: string) => ({ hex })
+			},
+			Effect: { ShadersStore: shadersStore },
+			ArcRotateCamera: class {
+				[key: string]: unknown;
+				alpha = 0;
+				beta = 0;
+				radius = 5;
+				fov = 0.8;
+				attachControl = vi.fn();
+				dispose = vi.fn();
+			},
+			HemisphericLight: class {
+				[key: string]: unknown;
+				intensity = 1;
+				dispose = vi.fn();
+			},
+			DirectionalLight: class {
+				[key: string]: unknown;
+				intensity = 1;
+				dispose = vi.fn();
+			},
+			TransformNode: class {
+				[key: string]: unknown;
+				name: string;
+				position = { x: 0, y: 0, z: 0 };
+				parent: unknown = null;
+				dispose = vi.fn();
+				constructor(name: string) {
+					this.name = name;
+				}
+			},
+			PBRMaterial: class {
+				[key: string]: unknown;
+				metallic = 0;
+				roughness = 0.5;
+				dispose = vi.fn();
+			},
+			ShaderMaterial: class {
+				[key: string]: unknown;
+				setFloat = setFloatSpy;
+				setVector3 = vi.fn();
+				dispose = vi.fn();
+			},
+			DynamicTexture: class {
+				hasAlpha = false;
+				getContext = () =>
+					({
+						clearRect: vi.fn(),
+						fillRect: vi.fn(),
+						strokeRect: vi.fn(),
+						fillText: dynamicFillTextSpy
+					}) as unknown as CanvasRenderingContext2D;
+				update = dynamicUpdateSpy;
+				dispose = vi.fn();
+			},
+			StandardMaterial: class {
+				[key: string]: unknown;
+				diffuseTexture: unknown = null;
+				emissiveTexture: unknown = null;
+				disableLighting = false;
+				backFaceCulling = true;
+				dispose = vi.fn();
+			},
+			MeshBuilder: {
+				CreatePlane(name) {
+					return { name, billboardMode: 0, position: { x: 0, y: 0, z: 0 }, dispose: vi.fn() };
+				},
+				CreateIcoSphere(name) {
+					return { name, position: { x: 0, y: 0, z: 0 }, dispose: vi.fn() };
+				},
+				CreateBox(name) {
+					return {
+						name,
+						parent: null as unknown,
+						position: { x: 0, y: 0, z: 0 },
+						dispose: vi.fn()
+					};
+				}
+			}
+		};
+
+		const adapter = createBabylonAdapter({ runtime: mockBabylon });
+		const root = await adapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+
+		const cam: SceneNodeDescriptor = {
+			id: 'b-cam',
+			type: 'camera',
+			name: 'OrbitCam',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { cameraType: 'orbit', fov: 50 }
+		};
+		cam.nativeHandle = adapter.createNode(root, cam);
+		expect((root.nativeScene as { activeCamera?: unknown }).activeCamera).toBe(cam.nativeHandle);
+
+		const light: SceneNodeDescriptor = {
+			id: 'b-light',
+			type: 'light',
+			name: 'Hemi',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { lightType: 'hemispheric', intensity: 1.25 }
+		};
+		light.nativeHandle = adapter.createNode(root, light);
+
+		const group: SceneNodeDescriptor = {
+			id: 'b-group',
+			type: 'group',
+			name: 'Cluster',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { position: [1, 2, 0] }
+		};
+		group.nativeHandle = adapter.createNode(root, group);
+
+		const childMesh: SceneNodeDescriptor = {
+			id: 'b-pbr',
+			type: 'mesh',
+			name: 'PBRBox',
+			engine: 'babylon',
+			parentId: 'b-group',
+			resourceCount: 2,
+			createdAt: 0,
+			props: { geometry: 'box', metalness: 0.9, roughness: 0.15, color: '#38bdf8' }
+		};
+		childMesh.nativeHandle = adapter.createNode(root, childMesh);
+		adapter.appendChild(root, 'b-group', 'b-pbr');
+		expect((childMesh.nativeHandle as { parent?: unknown }).parent).toBe(group.nativeHandle);
+		expect(
+			(childMesh.nativeHandle as { material?: { metallic?: number } }).material?.metallic
+		).toBe(0.9);
+
+		const shaderMesh: SceneNodeDescriptor = {
+			id: 'b-shader',
+			type: 'mesh',
+			name: 'HoloMesh',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 2,
+			createdAt: 0,
+			props: { geometry: 'icosahedron', shader: HOLOGRAM_SHADER }
+		};
+		shaderMesh.nativeHandle = adapter.createNode(root, shaderMesh);
+		expect(shadersStore['HologramScanlineVertexShader']).toContain('gl_Position');
+
+		const textNode: SceneNodeDescriptor = {
+			id: 'b-text',
+			type: 'text',
+			name: 'Title',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 2,
+			createdAt: 0,
+			props: { text: 'Babylon Live', color: '#22d3ee', billboard: true }
+		};
+		textNode.nativeHandle = adapter.createNode(root, textNode);
+		expect(dynamicFillTextSpy).toHaveBeenCalledWith('Babylon Live', 256, 68);
+		expect(dynamicUpdateSpy).toHaveBeenCalledOnce();
+
+		syncRootInteractiveState(root, { orbit: { yaw: 0.4, pitch: 0.25, distance: 7.5 } });
+		adapter.renderPass(root, [cam, light, group, childMesh, shaderMesh, textNode], 0.016, 1.5, {
+			clear: true,
+			passIndex: 0
+		});
+		expect(setFloatSpy).toHaveBeenCalledWith('uTime', 1.5);
+		expect(renderSpy).toHaveBeenCalledOnce();
+		expect((cam.nativeHandle as { radius?: number }).radius).toBe(7.5);
+
+		adapter.removeChild(root, 'b-group', 'b-pbr');
+		expect((childMesh.nativeHandle as { parent?: unknown }).parent).toBeNull();
+
+		adapter.resize(root, 1280, 720, 1);
+		expect(resizeSpy).toHaveBeenCalledOnce();
+		adapter.destroyRoot(root);
+	});
+
+	it('handles Pixi Graphics/Text HUD sprites, Group hierarchy, Compute redraw, bounds raycast, and resize', async () => {
+		const rendererResizeSpy = vi.fn();
+		const stageAddSpy = vi.fn();
+		const roundRectSpy = vi.fn();
+		const circleSpy = vi.fn();
+
+		class MockContainer {
+			children: unknown[] = [];
+			x = 0;
+			y = 0;
+			scale = { set: vi.fn() };
+			alpha = 1;
+			visible = true;
+			addChild = vi.fn((child: unknown) => {
+				this.children.push(child);
+				return child;
+			});
+			removeChild = vi.fn((child: unknown) => {
+				this.children = this.children.filter((c) => c !== child);
+				return child;
+			});
+			destroy = vi.fn();
+		}
+
+		class MockGraphics extends MockContainer {
+			clear = vi.fn(() => this);
+			roundRect = (...args: unknown[]) => {
+				roundRectSpy(...args);
+				return this;
+			};
+			fill = vi.fn(() => this);
+			stroke = vi.fn(() => this);
+			circle = (...args: unknown[]) => {
+				circleSpy(...args);
+				return this;
+			};
+			getBounds = () => ({ x: 20, y: 80, width: 220, height: 64 });
+		}
+
+		const mockPixi: PixiRuntimeNamespace = {
+			Application: class {
+				stage = Object.assign(new MockContainer(), { addChild: stageAddSpy });
+				renderer = { resize: rendererResizeSpy };
+				render = vi.fn();
+				destroy = vi.fn();
+				async init() {}
+			},
+			Container: MockContainer,
+			Graphics: MockGraphics,
+			Text: class extends MockContainer {
+				text = '';
+			}
+		};
+
+		const adapter = createPixiAdapter({ runtime: mockPixi });
+		const root = await adapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+
+		const group: SceneNodeDescriptor = {
+			id: 'p-group',
+			type: 'group',
+			name: 'HudLayer',
+			engine: 'pixi',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { position: [10, 12, 0] }
+		};
+		group.nativeHandle = adapter.createNode(root, group);
+
+		const sprite: SceneNodeDescriptor = {
+			id: 'p-sprite',
+			type: 'sprite',
+			name: 'HudCard',
+			engine: 'pixi',
+			parentId: 'p-group',
+			resourceCount: 2,
+			createdAt: 0,
+			props: { position: [20, 80, 0], size: [220, 64], text: 'Pixi Card', color: '#22d3ee' }
+		};
+		sprite.nativeHandle = adapter.createNode(root, sprite);
+		adapter.appendChild(root, 'p-group', 'p-sprite');
+		expect(roundRectSpy).toHaveBeenCalled();
+		expect((group.nativeHandle as MockContainer).children).toContain(sprite.nativeHandle);
+
+		const computeNode: SceneNodeDescriptor = {
+			id: 'p-compute',
+			type: 'compute',
+			name: 'Boids',
+			engine: 'pixi',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { particles: 24, color: '#22d3ee' }
+		};
+		computeNode.nativeHandle = adapter.createNode(root, computeNode);
+		adapter.renderPass(root, [group, sprite, computeNode], 0.016, 0.8, {
+			clear: true,
+			passIndex: 0
+		});
+		expect(circleSpy).toHaveBeenCalled();
+
+		// NDC coords corresponding to pixel ~(100, 100) inside sprite bounds (20..240, 80..144) on 800x600
+		const hit = adapter.raycast(root, [sprite], -0.75, 0.666, 800, 600);
+		expect(hit?.node.id).toBe('p-sprite');
+
+		adapter.removeChild(root, 'p-group', 'p-sprite');
+		expect((group.nativeHandle as MockContainer).children).not.toContain(sprite.nativeHandle);
+
+		adapter.resize(root, 1024, 640, 1);
+		expect(rendererResizeSpy).toHaveBeenCalledWith(1024, 640);
+		adapter.destroyRoot(root);
+	});
+
+	it('handles Three Group hierarchy, PerspectiveCamera aspect/orbit, Points Compute, CanvasTexture Text, Asset loaders, and resize', async () => {
+		const setSizeSpy = vi.fn();
+		const renderSpy = vi.fn();
+		const textureLoadSpy = vi.fn(async () => ({ dispose: vi.fn() }));
+		const rgbeLoadSpy = vi.fn(async () => ({ mapping: 0, dispose: vi.fn() }));
+		const updateProjectionSpy = vi.fn();
+
+		class MockObject3D {
+			[key: string]: unknown;
+			children: unknown[] = [];
+			parent: MockObject3D | null = null;
+			position = { set: vi.fn() };
+			rotation = { set: vi.fn() };
+			scale = { set: vi.fn() };
+			visible = true;
+			add = vi.fn((child: unknown) => {
+				(child as MockObject3D).parent = this;
+				this.children.push(child);
+			});
+			remove = vi.fn((child: unknown) => {
+				if ((child as MockObject3D).parent === this) (child as MockObject3D).parent = null;
+				this.children = this.children.filter((c) => c !== child);
+			});
+		}
+
+		const mockThree: ThreeRuntimeNamespace = {
+			WebGLRenderer: class {
+				info = { render: { calls: 7, triangles: 420 } };
+				setSize = setSizeSpy;
+				render = renderSpy;
+				dispose = vi.fn();
+			},
+			Scene: class extends MockObject3D {
+				environment: unknown = null;
+			},
+			Group: class extends MockObject3D {},
+			PerspectiveCamera: class extends MockObject3D {
+				isPerspectiveCamera = true;
+				aspect = 1;
+				lookAt = vi.fn();
+				updateProjectionMatrix = updateProjectionSpy;
+			},
+			HemisphereLight: class extends MockObject3D {},
+			MeshPhysicalMaterial: class {
+				metalness = 0;
+				roughness = 0.5;
+				dispose = vi.fn();
+			},
+			ShaderMaterial: class {
+				uniforms = { uTime: { value: 0 }, uShift: { value: 0 } };
+				dispose = vi.fn();
+			},
+			IcosahedronGeometry: class {
+				dispose = vi.fn();
+			},
+			Mesh: class extends MockObject3D {
+				material: unknown;
+				geometry: unknown;
+				constructor(g?: unknown, m?: unknown) {
+					super();
+					this.geometry = g;
+					this.material = m;
+				}
+			},
+			BufferGeometry: class {
+				attributes: Record<string, { array: Float32Array; needsUpdate?: boolean }> = {};
+				setAttribute = (name: string, attr: unknown) => {
+					this.attributes[name] = attr as { array: Float32Array; needsUpdate?: boolean };
+				};
+				getAttribute = (name: string) => this.attributes[name];
+				dispose = vi.fn();
+			},
+			Float32BufferAttribute: class {
+				array: number[] | Float32Array;
+				needsUpdate = false;
+				constructor(array: number[] | Float32Array) {
+					this.array = array;
+				}
+			},
+			PointsMaterial: class {
+				dispose = vi.fn();
+			},
+			Points: class extends MockObject3D {
+				geometry: unknown;
+				constructor(g?: unknown) {
+					super();
+					this.geometry = g;
+				}
+			},
+			CanvasTexture: class {
+				dispose = vi.fn();
+			},
+			SpriteMaterial: class {
+				dispose = vi.fn();
+			},
+			Sprite: class extends MockObject3D {},
+			TextureLoader: class {
+				loadAsync = textureLoadSpy;
+			},
+			RGBELoader: class {
+				loadAsync = rgbeLoadSpy;
+			}
+		};
+
+		const adapter = createThreeAdapter({ runtime: mockThree });
+		const root = await adapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+
+		const cam: SceneNodeDescriptor = {
+			id: 't-cam',
+			type: 'camera',
+			name: 'Cam',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { cameraType: 'orbit', fov: 48 }
+		};
+		cam.nativeHandle = adapter.createNode(root, cam);
+
+		const light: SceneNodeDescriptor = {
+			id: 't-light',
+			type: 'light',
+			name: 'Hemi',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { lightType: 'hemispheric', intensity: 1.1 }
+		};
+		light.nativeHandle = adapter.createNode(root, light);
+
+		const group: SceneNodeDescriptor = {
+			id: 't-group',
+			type: 'group',
+			name: 'Cluster',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: {}
+		};
+		group.nativeHandle = adapter.createNode(root, group);
+
+		const shaderMesh: SceneNodeDescriptor = {
+			id: 't-mesh',
+			type: 'mesh',
+			name: 'HoloMesh',
+			engine: 'three',
+			parentId: 't-group',
+			resourceCount: 2,
+			createdAt: 0,
+			props: { geometry: 'icosahedron', shader: HOLOGRAM_SHADER }
+		};
+		shaderMesh.nativeHandle = adapter.createNode(root, shaderMesh);
+		adapter.appendChild(root, 't-group', 't-mesh');
+		expect((group.nativeHandle as MockObject3D).children).toContain(shaderMesh.nativeHandle);
+
+		const computeNode: SceneNodeDescriptor = {
+			id: 't-compute',
+			type: 'compute',
+			name: 'Galaxy',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 2,
+			createdAt: 0,
+			props: { particles: 40, color: '#22d3ee' }
+		};
+		computeNode.nativeHandle = adapter.createNode(root, computeNode);
+
+		const texAsset: SceneNodeDescriptor = {
+			id: 't-tex',
+			type: 'asset',
+			name: 'Tex',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 2,
+			createdAt: 0,
+			props: { assetKind: 'texture', assetUrl: '/assets/tex.png', geometry: 'icosahedron' }
+		};
+		texAsset.nativeHandle = adapter.createNode(root, texAsset);
+		expect(textureLoadSpy).toHaveBeenCalledWith('/assets/tex.png');
+
+		const hdriAsset: SceneNodeDescriptor = {
+			id: 't-hdr',
+			type: 'asset',
+			name: 'Env',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 2,
+			createdAt: 0,
+			props: { assetKind: 'hdri', assetUrl: '/assets/env/nebula-2k.hdr', geometry: 'icosahedron' }
+		};
+		hdriAsset.nativeHandle = adapter.createNode(root, hdriAsset);
+		expect(rgbeLoadSpy).toHaveBeenCalledWith('/assets/env/nebula-2k.hdr');
+
+		syncRootInteractiveState(root, { orbit: { yaw: 0.5, pitch: 0.3, distance: 6 } });
+		const stats = adapter.renderPass(
+			root,
+			[cam, light, group, shaderMesh, computeNode, texAsset, hdriAsset],
+			0.016,
+			2.25,
+			{ clear: true, passIndex: 0 }
+		);
+		expect(stats.drawCalls).toBe(7);
+		expect(stats.triangles).toBe(420);
+		expect(
+			(shaderMesh.nativeHandle as { material?: { uniforms?: { uTime?: { value: number } } } })
+				.material?.uniforms?.uTime?.value
+		).toBe(2.25);
+		expect(
+			(
+				computeNode.nativeHandle as {
+					geometry?: { attributes?: { position?: { needsUpdate?: boolean } } };
+				}
+			).geometry?.attributes?.position?.needsUpdate
+		).toBe(true);
+		expect(renderSpy).toHaveBeenCalledOnce();
+
+		adapter.resize(root, 1280, 640, 1);
+		expect(setSizeSpy).toHaveBeenCalledWith(1280, 640, false);
+		expect((cam.nativeHandle as { aspect: number }).aspect).toBe(2);
+		expect(updateProjectionSpy).toHaveBeenCalled();
+
+		adapter.removeChild(root, 't-group', 't-mesh');
+		expect((group.nativeHandle as MockObject3D).children).not.toContain(shaderMesh.nativeHandle);
+		adapter.destroyRoot(root);
 	});
 });

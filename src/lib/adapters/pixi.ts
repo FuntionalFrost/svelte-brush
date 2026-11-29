@@ -1,6 +1,8 @@
 import type {
 	AdapterRootHandle,
 	RenderAdapter,
+	RenderPassStats,
+	ResolvedBackend,
 	SceneNodeDescriptor,
 	ShaderSource
 } from '../core/types.js';
@@ -10,7 +12,40 @@ import { createProxyNamespace, type DynamicProxyNamespace } from './proxy-factor
 export interface PixiStageLike {
 	addChild?: (child: unknown) => void;
 	removeChild?: (child: unknown) => void;
-	destroy?: () => void;
+	destroy?: (opts?: unknown) => void;
+	children?: unknown[];
+}
+
+export interface PixiBoundsLike {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+export interface PixiDisplayObjectLike {
+	x?: number;
+	y?: number;
+	visible?: boolean;
+	alpha?: number;
+	rotation?: number;
+	tint?: string | number;
+	label?: string;
+	width?: number;
+	height?: number;
+	scale?: { set?: (x: number, y?: number) => void; x?: number; y?: number };
+	addChild?: (child: unknown) => void;
+	removeChild?: (child: unknown) => void;
+	getBounds?: () => PixiBoundsLike;
+	destroy?: (opts?: unknown) => void;
+}
+
+export interface PixiGraphicsLike extends PixiDisplayObjectLike {
+	clear?: () => PixiGraphicsLike;
+	roundRect?: (x: number, y: number, w: number, h: number, r?: number) => PixiGraphicsLike;
+	circle?: (x: number, y: number, r: number) => PixiGraphicsLike;
+	fill?: (style: unknown) => PixiGraphicsLike;
+	stroke?: (style: unknown) => PixiGraphicsLike;
 }
 
 export interface PixiRuntimeNamespace {
@@ -18,13 +53,18 @@ export interface PixiRuntimeNamespace {
 		init?: (options: Record<string, unknown>) => Promise<void>;
 		render?: () => void;
 		destroy?: () => void;
+		renderer?: { resize?: (width: number, height: number) => void };
 		stage?: PixiStageLike;
 	};
-	Container?: new () => object;
-	Sprite?: new (options?: Record<string, unknown>) => object;
-	Graphics?: new () => object;
-	Text?: new (options?: Record<string, unknown>) => object;
-	Shader?: { from?: (options: Record<string, unknown>) => object };
+	Container?: new () => PixiDisplayObjectLike;
+	Sprite?: new (options?: Record<string, unknown>) => PixiDisplayObjectLike;
+	Graphics?: new () => PixiGraphicsLike;
+	Text?: new (options?: Record<string, unknown>) => PixiDisplayObjectLike;
+	Shader?: {
+		from?: (options: Record<string, unknown>) => {
+			resources?: Record<string, Record<string, unknown>>;
+		};
+	};
 	Assets?: { load?: (url: string) => Promise<unknown> };
 	[key: string]: unknown;
 }
@@ -55,10 +95,20 @@ function resolvePixiRuntime(explicit?: PixiRuntimeNamespace): PixiRuntimeNamespa
 
 function applyPixiTransform(handle: unknown, props: SceneNodeDescriptor['props']): void {
 	if (!handle || typeof handle !== 'object') return;
-	const node = handle as Record<string, unknown>;
+	const node = handle as PixiDisplayObjectLike;
 	if (props.position) {
 		node.x = props.position[0];
 		node.y = props.position[1];
+	}
+	if (props.rotation && typeof node.rotation === 'number') {
+		node.rotation = props.rotation[2];
+	}
+	if (props.scale !== undefined && node.scale?.set) {
+		if (typeof props.scale === 'number') {
+			node.scale.set(props.scale, props.scale);
+		} else {
+			node.scale.set(props.scale[0], props.scale[1]);
+		}
 	}
 	if (props.visible !== undefined) {
 		node.visible = props.visible;
@@ -66,6 +116,18 @@ function applyPixiTransform(handle: unknown, props: SceneNodeDescriptor['props']
 	if (props.opacity !== undefined) {
 		node.alpha = props.opacity;
 	}
+}
+
+function drawPixiCardGraphics(g: PixiGraphicsLike, props: SceneNodeDescriptor['props']): void {
+	const w = props.size?.[0] ?? 188;
+	const h = props.size?.[1] ?? 66;
+	const r = props.cornerRadius ?? 12;
+	const accent = props.color ?? '#22d3ee';
+
+	g.clear?.();
+	g.roundRect?.(0, 0, w, h, r)
+		?.fill?.({ color: 0x091122, alpha: 0.88 })
+		?.stroke?.({ width: 1.5, color: accent, alpha: 0.85 });
 }
 
 /**
@@ -82,14 +144,17 @@ export function createPixiDualShader(shader: ShaderSource) {
 		gl: {
 			fragment: shader.glsl
 		},
-		resources: shader.uniforms ?? {}
+		resources: {
+			uTime: 0,
+			...(shader.uniforms ?? {})
+		}
 	};
 }
 
 /**
  * Creates a PixiJS v8.23+ adapter supporting standalone 2D/@pixi/3d scenes,
  * live `pixi.js` runtime bindings (`options.runtime` or `globalThis.PIXI`),
- * and Pass-2 2D HUD composition sharing a WebGPU GPUDevice over a 3D Babylon/Three stage.
+ * live Graphics/Text HUD rendering, bounds raycasting, and Pass-2 WebGPU shared-device HUD composition.
  */
 export function createPixiAdapter(options: PixiAdapterOptions = {}): RenderAdapter {
 	const clearBeforeRender = options.clearBeforeRender ?? true;
@@ -115,16 +180,22 @@ await app.init({
 			if (rt?.Application) {
 				try {
 					const app = new rt.Application();
+					const resolvedBackend: ResolvedBackend = backend === 'webgpu' ? 'webgpu' : 'webgl2';
 					await app.init?.({
 						canvas,
-						preference: backend,
+						preference: resolvedBackend,
 						antialias,
 						clearBeforeRender,
+						backgroundAlpha: clearBeforeRender ? 1 : 0,
+						background: clearBeforeRender ? '#060a14' : undefined,
+						width: canvas.clientWidth || 720,
+						height: canvas.clientHeight || 480,
 						gpuDevice: sharedGpuDevice
 					});
 					return {
 						nativeEngine: app,
-						nativeScene: app.stage ?? { addChild: () => undefined }
+						nativeScene: app.stage ?? { addChild: () => undefined },
+						resolvedBackend
 					};
 				} catch {
 					// Fall back to unified canvas handle
@@ -150,22 +221,78 @@ await app.init({
 			const stage = root.nativeScene as PixiStageLike | undefined;
 
 			if (rt && stage && typeof stage.addChild === 'function') {
-				let obj: object | undefined;
+				let obj: PixiDisplayObjectLike | undefined;
 				const cls = descriptor.proxyClass;
+
 				if (cls && typeof rt[cls] === 'function') {
-					const Ctor = rt[cls] as new (opts?: Record<string, unknown>) => object;
+					const Ctor = rt[cls] as new (opts?: Record<string, unknown>) => PixiDisplayObjectLike;
 					obj = new Ctor(descriptor.props.proxyArgs ?? {});
-				} else if ((descriptor.type === 'text' || descriptor.props.text) && rt.Text) {
-					obj = new rt.Text({ text: descriptor.props.text ?? descriptor.name });
-				} else if (descriptor.type === 'sprite' && rt.Graphics) {
+				} else if (descriptor.type === 'text' && rt.Text) {
+					obj = new rt.Text({
+						text: descriptor.props.text ?? descriptor.name,
+						style: {
+							fill: descriptor.props.color ?? '#f8fafc',
+							fontSize: descriptor.props.fontSize ?? 18,
+							fontWeight: '700',
+							fontFamily: 'Inter, system-ui, sans-serif'
+						}
+					});
+				} else if (descriptor.type === 'sprite') {
+					if (rt.Container && rt.Graphics) {
+						const container = new rt.Container();
+						const card = new rt.Graphics();
+						drawPixiCardGraphics(card, descriptor.props);
+						container.addChild?.(card);
+						if (rt.Text && descriptor.props.text) {
+							const title = new rt.Text({
+								text: descriptor.props.text,
+								style: {
+									fill: '#f8fafc',
+									fontSize: 13,
+									fontWeight: '700',
+									fontFamily: 'Inter, system-ui, sans-serif'
+								}
+							});
+							title.x = 12;
+							title.y = 12;
+							container.addChild?.(title);
+							if (descriptor.props.subtext) {
+								const sub = new rt.Text({
+									text: descriptor.props.subtext,
+									style: {
+										fill: '#94a3b8',
+										fontSize: 11,
+										fontFamily: 'JetBrains Mono, monospace'
+									}
+								});
+								sub.x = 12;
+								sub.y = 34;
+								container.addChild?.(sub);
+							}
+						}
+						obj = container;
+					} else if (rt.Graphics) {
+						const g = new rt.Graphics();
+						drawPixiCardGraphics(g, descriptor.props);
+						obj = g;
+					} else if (rt.Sprite) {
+						obj = new rt.Sprite();
+					}
+				} else if (descriptor.type === 'compute' && rt.Graphics) {
 					obj = new rt.Graphics();
-				} else if (rt.Sprite && (descriptor.type === 'sprite' || descriptor.type === 'asset')) {
+				} else if (rt.Graphics && (descriptor.type === 'mesh' || descriptor.type === 'rigidbody')) {
+					const g = new rt.Graphics();
+					const r = 22;
+					g.circle?.(0, 0, r)?.fill?.({ color: descriptor.props.color ?? '#22d3ee', alpha: 0.85 });
+					obj = g;
+				} else if (rt.Sprite && descriptor.type === 'asset') {
 					obj = new rt.Sprite();
 				} else if (rt.Container) {
 					obj = new rt.Container();
 				}
 
 				if (obj) {
+					obj.label = descriptor.name;
 					applyPixiTransform(obj, descriptor.props);
 					if (descriptor.props.shader && rt.Shader?.from) {
 						(obj as Record<string, unknown>).shader = rt.Shader.from(
@@ -182,6 +309,12 @@ await app.init({
 						void rt.Assets.load(descriptor.props.assetUrl).catch(() => undefined);
 					}
 					stage.addChild(obj);
+
+					const origDestroy = obj.destroy;
+					obj.destroy = (opts?: unknown) => {
+						stage.removeChild?.(obj);
+						origDestroy?.call(obj, opts ?? { children: true });
+					};
 					return obj;
 				}
 			}
@@ -196,15 +329,127 @@ await app.init({
 			};
 		},
 
+		onAttachChild(root, parentHandle, childHandle) {
+			if (!childHandle || typeof childHandle !== 'object') return;
+			const parent = (parentHandle ?? root.nativeScene) as PixiStageLike | undefined;
+			if (!parent?.addChild) return;
+			const stage = root.nativeScene as PixiStageLike | undefined;
+			if (parentHandle && stage && parentHandle !== stage) {
+				stage.removeChild?.(childHandle);
+			}
+			parent.addChild(childHandle);
+		},
+
+		onDetachChild(root, parentHandle, childHandle) {
+			if (!childHandle) return;
+			const parent = (parentHandle ?? root.nativeScene) as PixiStageLike | undefined;
+			parent?.removeChild?.(childHandle);
+		},
+
 		onUpdateProp(_root, node) {
 			if (node.nativeHandle) {
 				applyPixiTransform(node.nativeHandle, node.props);
 			}
 		},
 
-		onRenderFrame(root) {
+		onResize(root, width, height) {
+			const app = root.nativeEngine as
+				{ renderer?: { resize?: (w: number, h: number) => void } } | undefined;
+			app?.renderer?.resize?.(width, height);
+		},
+
+		onRenderFrame(root, nodes, elapsed, dt, orbit): Partial<RenderPassStats> | void {
+			let sprites2D = 0;
+			let computeParticles = 0;
+			const width = root.canvas.clientWidth || 720;
+			const height = root.canvas.clientHeight || 480;
+
+			for (const n of nodes) {
+				if (n.props.visible === false) continue;
+
+				if (n.type === 'sprite' || n.type === 'text') {
+					sprites2D += 1;
+				}
+
+				if (n.props.autoRotate && n.type !== 'rigidbody') {
+					const rot = n.props.rotation ?? [0, 0, 0];
+					const speed = n.props.rotationSpeed ?? 0.65;
+					n.props.rotation = [rot[0], rot[1], rot[2] + dt * speed];
+					if (n.nativeHandle) {
+						applyPixiTransform(n.nativeHandle, n.props);
+					}
+				}
+
+				// Project 3D RigidBodies/Meshes cleanly into 2D Pixi stage coordinates when running live Pixi
+				if (n.nativeHandle && (n.type === 'mesh' || n.type === 'rigidbody')) {
+					const pos = n.props.position ?? [0, 0, 0];
+					const g = n.nativeHandle as PixiDisplayObjectLike;
+					g.x = width * 0.5 + (pos[0] * Math.cos(orbit.yaw) - pos[2] * Math.sin(orbit.yaw)) * 75;
+					g.y = height * 0.52 - pos[1] * 75;
+				}
+
+				if (n.type === 'compute' && n.nativeHandle && 'circle' in (n.nativeHandle as object)) {
+					const g = n.nativeHandle as PixiGraphicsLike;
+					const count = Math.min(180, n.props.particles ?? 120);
+					computeParticles += count;
+					g.clear?.();
+					for (let i = 0; i < count; i++) {
+						const angle = (i / count) * Math.PI * 4 + elapsed * (0.4 + (i % 5) * 0.08);
+						const rad = 45 + (i % 45) * 3.2;
+						const px = width * 0.5 + Math.cos(angle) * rad;
+						const py = height * 0.5 + Math.sin(angle) * rad * 0.55;
+						g.circle?.(px, py, 2.2)?.fill?.({ color: n.props.color ?? '#22d3ee', alpha: 0.72 });
+					}
+				}
+
+				if (n.nativeHandle && typeof n.nativeHandle === 'object') {
+					const shader = (
+						n.nativeHandle as {
+							shader?: { resources?: Record<string, unknown> };
+						}
+					).shader;
+					if (shader?.resources) {
+						shader.resources.uTime = elapsed;
+					}
+				}
+			}
+
 			const app = root.nativeEngine as { render?: () => void } | undefined;
 			app?.render?.();
+			return {
+				drawCalls: Math.max(1, sprites2D + (computeParticles > 0 ? 1 : 0)),
+				sprites2D,
+				computeParticles
+			};
+		},
+
+		onRaycast(_root, nodes, normX, normY, width, height) {
+			const px = ((normX + 1) / 2) * width;
+			const py = ((1 - normY) / 2) * height;
+			for (let i = nodes.length - 1; i >= 0; i--) {
+				const n = nodes[i];
+				if (n.props.visible === false || !n.nativeHandle || typeof n.nativeHandle !== 'object') {
+					continue;
+				}
+				const obj = n.nativeHandle as PixiDisplayObjectLike;
+				const bounds = obj.getBounds?.();
+				if (!bounds) continue;
+				if (
+					px >= bounds.x &&
+					px <= bounds.x + bounds.width &&
+					py >= bounds.y &&
+					py <= bounds.y + bounds.height
+				) {
+					return {
+						node: n,
+						point: [px, py, 0],
+						normal: [0, 0, 1],
+						distance: 0,
+						layer: n.type === 'sprite' ? '2d' : '3d'
+					};
+				}
+			}
+			return null;
 		}
 	});
 }

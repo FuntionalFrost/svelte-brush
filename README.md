@@ -1,6 +1,6 @@
 # svelte-brush (USSG)
 
-**Live Studio & Docs:** https://svelte-brush.pages.dev/
+**Live Studio & Docs:** https://svelte-brush.pages.dev/ · **Live Native Engine Demos (`three` / `pixi.js` / `@babylonjs/core`):** https://svelte-brush.pages.dev/demos
 
 **Universal Svelte Scene Graph (USSG)** — a WebGPU-first, renderer-agnostic declarative 2D + 3D graphics library and interactive studio for **Svelte 5** and **SvelteKit 3**, unifying **Babylon.js 9.0+**, **PixiJS v8.23+**, and **Three.js** behind a single pluggable `RenderAdapter` architecture.
 
@@ -42,6 +42,19 @@ pnpm add svelte-brush
 # Optional native rendering engines (install only what you use):
 pnpm add -D @babylonjs/core pixi.js three
 ```
+
+## Starter Template (`templates/sveltekit-starter`)
+
+Scaffold a pre-configured Svelte 5 + SvelteKit 3 + Tailwind v4 starter app wired for USSG:
+
+```bash
+npx degit FuntionalFrost/svelte-brush/templates/sveltekit-starter my-ussg-app
+cd my-ussg-app
+pnpm install
+pnpm dev
+```
+
+See [templates/sveltekit-starter/README.md](templates/sveltekit-starter/README.md) for optional native engine runtime setup and live `/demos` parity examples.
 
 ## Quick Start
 
