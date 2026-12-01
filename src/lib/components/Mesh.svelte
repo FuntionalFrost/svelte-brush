@@ -24,6 +24,8 @@
 		shader?: ShaderSource;
 		autoRotate?: boolean;
 		rotationSpeed?: number;
+		castShadow?: boolean;
+		receiveShadow?: boolean;
 		physics?: PhysicsBodyProps;
 		onclick?: (event: USSGPointerEvent) => void;
 		onpointerover?: (event: USSGPointerEvent) => void;
@@ -52,6 +54,8 @@
 		shader,
 		autoRotate = true,
 		rotationSpeed = 0.65,
+		castShadow = true,
+		receiveShadow = true,
 		physics,
 		onclick,
 		onpointerover,
@@ -79,6 +83,8 @@
 				shader,
 				autoRotate,
 				rotationSpeed,
+				castShadow,
+				receiveShadow,
 				physics,
 				onclick,
 				onpointerover,

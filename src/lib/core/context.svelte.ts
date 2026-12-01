@@ -1,5 +1,6 @@
 import { createContext, untrack } from 'svelte';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { getRootCanvasState } from '../adapters/base.js';
 import { PhysicsWorld } from './physics.svelte.js';
 import { ResourceRegistry } from './registry.svelte.js';
 import { FrameScheduler, type TickCallback } from './scheduler.svelte.js';
@@ -42,8 +43,9 @@ export class StageController {
 	readonly nodes = new SvelteMap<string, SceneNodeDescriptor>();
 	readonly layerAdapters = new SvelteMap<
 		string,
-		{ adapter: RenderAdapter; root: AdapterRootHandle }
+		{ adapter: RenderAdapter; root: AdapterRootHandle; overlayCanvas?: HTMLCanvasElement }
 	>();
+	private readonly pendingLayers = new SvelteSet<string>();
 
 	sceneReady = $state(false);
 	status = $state<'initializing' | 'ready' | 'fallback'>('initializing');
@@ -171,6 +173,21 @@ export class StageController {
 		};
 	}
 
+	private resolveTargetForNode(descriptor: {
+		engine: EngineId;
+		type: SceneNodeKind;
+	}): { adapter: RenderAdapter; root: AdapterRootHandle } | null {
+		if (descriptor.type === 'layer' || descriptor.engine === this.adapter.id) {
+			return this.rootHandle ? { adapter: this.adapter, root: this.rootHandle } : null;
+		}
+		for (const entry of this.layerAdapters.values()) {
+			if (entry.adapter.id === descriptor.engine) {
+				return { adapter: entry.adapter, root: entry.root };
+			}
+		}
+		return null;
+	}
+
 	async registerLayerAdapter(
 		layerId: string,
 		layerAdapter: RenderAdapter,
@@ -178,17 +195,53 @@ export class StageController {
 		forceFallback = false
 	): Promise<void> {
 		if (!this.canvas) return;
-		const root = await layerAdapter.createRoot(this.canvas, {
+		this.pendingLayers.add(layerId);
+
+		const primaryIsNative = Boolean(this.rootHandle && !getRootCanvasState(this.rootHandle)?.ctx);
+		let targetCanvas = this.canvas;
+		let overlayCanvas: HTMLCanvasElement | undefined;
+
+		if (primaryIsNative && typeof document !== 'undefined' && this.canvas.parentElement) {
+			overlayCanvas = document.createElement('canvas');
+			overlayCanvas.className = 'pointer-events-none absolute inset-0 z-[5] block h-full w-full';
+			overlayCanvas.setAttribute('aria-hidden', 'true');
+			this.canvas.parentElement.insertBefore(overlayCanvas, this.canvas.nextSibling);
+			targetCanvas = overlayCanvas;
+		}
+
+		const root = await layerAdapter.createRoot(targetCanvas, {
 			backend: forceFallback ? 'webgl2' : backendPref,
-			sharedGpuDevice: this.sharedGpuDevice
+			sharedGpuDevice: this.sharedGpuDevice,
+			transparent: Boolean(overlayCanvas)
 		});
-		this.layerAdapters.set(layerId, { adapter: layerAdapter, root });
+
+		if (!this.pendingLayers.has(layerId)) {
+			layerAdapter.destroyRoot(root);
+			overlayCanvas?.remove();
+			return;
+		}
+		this.pendingLayers.delete(layerId);
+		this.layerAdapters.set(layerId, { adapter: layerAdapter, root, overlayCanvas });
+
+		// Hydrate layer nodes that mounted synchronously before the layer adapter finished async init
+		for (const existing of this.nodes.values()) {
+			if (
+				existing.engine === layerAdapter.id &&
+				existing.type !== 'layer' &&
+				!existing.nativeHandle
+			) {
+				existing.nativeHandle = layerAdapter.createNode(root, existing);
+				layerAdapter.appendChild(root, existing.parentId, existing.id);
+			}
+		}
 	}
 
 	unregisterLayerAdapter(layerId: string): void {
+		this.pendingLayers.delete(layerId);
 		const entry = this.layerAdapters.get(layerId);
 		if (entry) {
 			entry.adapter.destroyRoot(entry.root);
+			entry.overlayCanvas?.remove();
 			this.layerAdapters.delete(layerId);
 		}
 	}
@@ -210,9 +263,10 @@ export class StageController {
 			createdAt: Date.now()
 		};
 
-		if (this.rootHandle) {
-			descriptor.nativeHandle = this.adapter.createNode(this.rootHandle, descriptor);
-			this.adapter.appendChild(this.rootHandle, input.parentId, id);
+		const target = this.resolveTargetForNode(descriptor);
+		if (target) {
+			descriptor.nativeHandle = target.adapter.createNode(target.root, descriptor);
+			target.adapter.appendChild(target.root, input.parentId, id);
 		}
 
 		this.nodes.set(id, descriptor);
@@ -264,9 +318,10 @@ export class StageController {
 		const updated: SceneNodeDescriptor = { ...existing, props: nextProps };
 		this.nodes.set(id, updated);
 
-		if (this.rootHandle) {
+		const target = this.resolveTargetForNode(updated);
+		if (target) {
 			for (const [key, val] of Object.entries(patch)) {
-				this.adapter.updateProp(this.rootHandle, updated, key, val);
+				target.adapter.updateProp(target.root, updated, key, val);
 			}
 		}
 	}
@@ -278,9 +333,10 @@ export class StageController {
 		this.registry.disposeForNode(
 			id,
 			() => {
-				if (this.rootHandle) {
-					this.adapter.removeChild(this.rootHandle, node.parentId, id);
-					this.adapter.disposeNode(this.rootHandle, node);
+				const target = this.resolveTargetForNode(node);
+				if (target) {
+					target.adapter.removeChild(target.root, node.parentId, id);
+					target.adapter.disposeNode(target.root, node);
 				}
 			},
 			'unmount'
@@ -327,8 +383,10 @@ export class StageController {
 	destroy(): void {
 		this.registry.clearAll('adapter-swap');
 		this.scheduler.clear();
+		this.pendingLayers.clear();
 		for (const [layerId, entry] of this.layerAdapters.entries()) {
 			entry.adapter.destroyRoot(entry.root);
+			entry.overlayCanvas?.remove();
 			this.layerAdapters.delete(layerId);
 		}
 		if (this.rootHandle) {

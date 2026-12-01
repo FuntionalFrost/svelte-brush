@@ -114,7 +114,14 @@ export interface ThreeRuntimeNamespace {
 		}>;
 	};
 	GLTFLoader?: new () => {
-		loadAsync?: (url: string) => Promise<{ scene?: object }>;
+		loadAsync?: (url: string) => Promise<{
+			scene?: object;
+			animations?: Array<{ name?: string }>;
+		}>;
+	};
+	AnimationMixer?: new (root: object) => {
+		clipAction?: (clip: { name?: string }) => { play?: () => void };
+		update?: (dt: number) => void;
 	};
 	[key: string]: unknown;
 }
@@ -249,6 +256,11 @@ const scene = new THREE.Scene();`,
 					(
 						nativeEngine as { setSize?: (w: number, h: number, s?: boolean) => void } | undefined
 					)?.setSize?.(w, h, false);
+					const shadowMap = (nativeEngine as { shadowMap?: { enabled?: boolean } } | undefined)
+						?.shadowMap;
+					if (shadowMap && typeof shadowMap === 'object') {
+						shadowMap.enabled = true;
+					}
 
 					const nativeScene = new rt.Scene();
 					if (rt.Color) {
@@ -332,17 +344,50 @@ const scene = new THREE.Scene();`,
 						}
 					}
 					obj = new rt.Mesh(geom, mat);
+					(obj as Record<string, unknown>).castShadow = descriptor.props.castShadow ?? true;
+					(obj as Record<string, unknown>).receiveShadow = descriptor.props.receiveShadow ?? true;
+
 					if (descriptor.type === 'asset' && descriptor.props.assetUrl) {
 						if (descriptor.props.assetKind === 'gltf' && rt.GLTFLoader) {
 							const loader = new rt.GLTFLoader();
-							void loader.loadAsync?.(descriptor.props.assetUrl).then((gltf) => {
-								if (
-									gltf?.scene &&
-									typeof (obj as { add?: (c: object) => void }).add === 'function'
-								) {
-									(obj as { add: (c: object) => void }).add(gltf.scene);
-								}
-							});
+							void loader
+								.loadAsync?.(descriptor.props.assetUrl)
+								.then((gltf) => {
+									if (gltf?.scene) {
+										const sceneRec = gltf.scene as {
+											traverse?: (fn: (child: Record<string, unknown>) => void) => void;
+										};
+										sceneRec.traverse?.((child) => {
+											child.castShadow = descriptor.props.castShadow ?? true;
+											child.receiveShadow = descriptor.props.receiveShadow ?? true;
+										});
+										if (typeof (obj as { add?: (c: object) => void }).add === 'function') {
+											(obj as { add: (c: object) => void }).add(gltf.scene);
+										}
+										if (gltf.animations?.length && rt.AnimationMixer && obj) {
+											const mixer = new rt.AnimationMixer(gltf.scene);
+											const selected =
+												typeof descriptor.props.animation === 'number'
+													? gltf.animations[descriptor.props.animation]
+													: typeof descriptor.props.animation === 'string'
+														? gltf.animations.find((a) => a.name === descriptor.props.animation)
+														: gltf.animations[0];
+											if (descriptor.props.autoplay !== false && selected) {
+												mixer.clipAction?.(selected)?.play?.();
+											}
+											(obj as Record<string, unknown>).__ussgMixer = mixer;
+										}
+									}
+									descriptor.props.onload?.({
+										key: descriptor.props.assetKey ?? descriptor.name,
+										url: descriptor.props.assetUrl ?? '',
+										animations: (gltf?.animations ?? []).map((a, idx) => a.name ?? `Clip_${idx}`),
+										meshes: 1
+									});
+								})
+								.catch((err) => {
+									descriptor.props.onerror?.(err instanceof Error ? err : new Error(String(err)));
+								});
 						} else if (descriptor.props.assetKind === 'texture' && rt.TextureLoader && mat) {
 							const loader = new rt.TextureLoader();
 							void loader.loadAsync?.(descriptor.props.assetUrl).then((loaded) => {
@@ -446,6 +491,19 @@ const scene = new THREE.Scene();`,
 						obj = new rt.PointLight(color, intensity);
 					} else if (rt.DirectionalLight) {
 						obj = new rt.DirectionalLight(color, intensity);
+					}
+					if (
+						obj &&
+						descriptor.props.castShadow &&
+						(descriptor.props.lightType === 'directional' || descriptor.props.lightType === 'point')
+					) {
+						const lightObj = obj as {
+							castShadow?: boolean;
+							shadow?: { mapSize?: { set?: (w: number, h: number) => void } };
+						};
+						lightObj.castShadow = true;
+						const mapSize = descriptor.props.shadowMapSize ?? 1024;
+						lightObj.shadow?.mapSize?.set?.(mapSize, mapSize);
 					}
 				} else if (descriptor.type === 'group' && rt.Group) {
 					obj = new rt.Group();
@@ -574,6 +632,9 @@ const scene = new THREE.Scene();`,
 				}
 
 				if (n.nativeHandle && typeof n.nativeHandle === 'object') {
+					const mixer = (n.nativeHandle as { __ussgMixer?: { update?: (d: number) => void } })
+						.__ussgMixer;
+					mixer?.update?.(dt);
 					const mat = (n.nativeHandle as { material?: ThreeMaterialLike }).material;
 					if (mat?.uniforms?.uTime) {
 						mat.uniforms.uTime.value = elapsed;

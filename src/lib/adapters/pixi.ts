@@ -175,8 +175,9 @@ await app.init({
   gpuDevice: sharedGpuDevice // Zero-copy hybrid 2D HUD pass
 });`,
 
-		async onCreateRoot(canvas, backend, sharedGpuDevice) {
+		async onCreateRoot(canvas, backend, sharedGpuDevice, transparent) {
 			const rt = resolvePixiRuntime(options.runtime);
+			const isTransparent = Boolean(transparent) || !clearBeforeRender;
 			if (rt?.Application) {
 				try {
 					const app = new rt.Application();
@@ -185,9 +186,9 @@ await app.init({
 						canvas,
 						preference: resolvedBackend,
 						antialias,
-						clearBeforeRender,
-						backgroundAlpha: clearBeforeRender ? 1 : 0,
-						background: clearBeforeRender ? '#060a14' : undefined,
+						clearBeforeRender: true,
+						backgroundAlpha: isTransparent ? 0 : 1,
+						background: isTransparent ? '#000000' : '#060a14',
 						width: canvas.clientWidth || 720,
 						height: canvas.clientHeight || 480,
 						gpuDevice: sharedGpuDevice
@@ -365,7 +366,7 @@ await app.init({
 			const height = root.canvas.clientHeight || 480;
 
 			for (const n of nodes) {
-				if (n.props.visible === false) continue;
+				if (n.props.visible === false || n.engine !== 'pixi') continue;
 
 				if (n.type === 'sprite' || n.type === 'text') {
 					sprites2D += 1;
@@ -428,7 +429,12 @@ await app.init({
 			const py = ((1 - normY) / 2) * height;
 			for (let i = nodes.length - 1; i >= 0; i--) {
 				const n = nodes[i];
-				if (n.props.visible === false || !n.nativeHandle || typeof n.nativeHandle !== 'object') {
+				if (
+					n.engine !== 'pixi' ||
+					n.props.visible === false ||
+					!n.nativeHandle ||
+					typeof n.nativeHandle !== 'object'
+				) {
 					continue;
 				}
 				const obj = n.nativeHandle as PixiDisplayObjectLike;

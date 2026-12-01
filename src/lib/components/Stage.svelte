@@ -115,6 +115,10 @@
 			const h = Math.max(220, Math.round(entry.contentRect.height));
 			controller.adapter.resize(controller.rootHandle, w, h, dpr);
 			for (const layer of controller.layerAdapters.values()) {
+				if (layer.overlayCanvas) {
+					layer.overlayCanvas.width = Math.round(w * dpr);
+					layer.overlayCanvas.height = Math.round(h * dpr);
+				}
 				layer.adapter.resize(layer.root, w, h, dpr);
 			}
 		});
@@ -453,7 +457,7 @@
 
 	<!-- Top-left runtime status pill -->
 	<div
-		class="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5 text-[11px] font-medium"
+		class="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5 text-[11px] font-medium"
 	>
 		<span
 			class="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-neutral-950/75 px-2.5 py-1 text-neutral-100 backdrop-blur-md"

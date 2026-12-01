@@ -6,7 +6,7 @@ export const siteConfig = defineSiteConfig({
 	description:
 		'WebGPU-first, renderer-agnostic declarative 2D + 3D graphics engine for Svelte 5 & SvelteKit 3 across Babylon.js 9.0+, PixiJS v8.23+, and Three.js.',
 	url: 'https://svelte-brush.pages.dev',
-	version: '0.2.1',
+	version: '0.3.0',
 	defaultLocale: 'en',
 	project: {
 		license: 'MIT',

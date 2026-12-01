@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+### Features
+
+- **Babylon.js 9 Instanced `<Compute>` Particles:** Replaced the empty `TransformNode` with animated emissive instanced particle clouds (`galaxy`, `boids`, `vortex`, `wave`) and particle count telemetry in `babylonAdapter`.
+- **Native Hybrid `<Layer>` Overlay Canvas:** `StageController` automatically creates an aligned transparent Pass-2 overlay `<canvas>` when mounting `<Layer adapter={pixiAdapter}>` over a live native 3D engine (`three` or `babylon`), hydrating layer nodes cleanly, keeping pointer raycast blocking active, and toggling cleanly on `/demos`.
+- **Shadows, GLTF Animations & Asset Lifecycle Hooks:** Added `castShadow`, `receiveShadow`, `shadowMapSize`, `autoplay`, `animation`, `onload`, and `onerror` across `<Light>`, `<Mesh>`, `<RigidBody>`, `<Asset>`, `babylon.ts` (`ShadowGenerator`, `animationGroups`), and `three.ts` (`shadowMap`, `AnimationMixer`).
+
 ## 0.2.1
 
 ### Fixed

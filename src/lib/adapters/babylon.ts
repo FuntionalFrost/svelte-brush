@@ -126,7 +126,10 @@ export interface BabylonRuntimeNamespace {
 			rootUrl: string,
 			sceneFilename: string,
 			scene: unknown
-		) => Promise<{ meshes?: unknown[] }>;
+		) => Promise<{
+			meshes?: unknown[];
+			animationGroups?: Array<{ name?: string; play?: (loop?: boolean) => void }>;
+		}>;
 	};
 	[key: string]: unknown;
 }
@@ -467,6 +470,36 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						if (descriptor.props.color && rt.Color3?.FromHexString) {
 							light.diffuse = rt.Color3.FromHexString(descriptor.props.color);
 						}
+						if (
+							descriptor.props.castShadow &&
+							(descriptor.props.lightType === 'directional' ||
+								descriptor.props.lightType === 'point') &&
+							rt.ShadowGenerator
+						) {
+							const sg = new rt.ShadowGenerator(descriptor.props.shadowMapSize ?? 1024, light);
+							const sceneRec = root.nativeScene as {
+								__ussgShadowGenerators?: Array<{
+									addShadowCaster?: (mesh: unknown, includeDescendants?: boolean) => void;
+									dispose?: () => void;
+								}>;
+								meshes?: unknown[];
+							};
+							sceneRec.__ussgShadowGenerators ??= [];
+							sceneRec.__ussgShadowGenerators.push(sg);
+							for (const existingMesh of sceneRec.meshes ?? []) {
+								sg.addShadowCaster?.(existingMesh, true);
+							}
+							const baseLightDispose = light.dispose as (() => void) | undefined;
+							light.dispose = () => {
+								if (sceneRec.__ussgShadowGenerators) {
+									sceneRec.__ussgShadowGenerators = sceneRec.__ussgShadowGenerators.filter(
+										(g) => g !== sg
+									);
+								}
+								sg.dispose?.();
+								baseLightDispose?.call(light);
+							};
+						}
 						return light;
 					}
 				}
@@ -558,6 +591,90 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 					}
 				}
 
+				// 5.5 Live GPU/Instanced Particle <Compute>
+				if (descriptor.type === 'compute' && rt.TransformNode) {
+					const computeNode = new rt.TransformNode(descriptor.name, root.nativeScene) as Record<
+						string,
+						unknown
+					>;
+					applyBabylonTransform(computeNode, descriptor.props);
+
+					const count = Math.min(180, Math.max(12, descriptor.props.particles ?? 120));
+					const instances: Array<{
+						position?: {
+							set?: (x: number, y: number, z: number) => void;
+							x: number;
+							y: number;
+							z: number;
+						};
+						dispose?: () => void;
+					}> = [];
+					let templateMesh:
+						| {
+								isVisible?: boolean;
+								material?: unknown;
+								createInstance?: (name: string) => {
+									parent?: unknown;
+									position?: {
+										set?: (x: number, y: number, z: number) => void;
+										x: number;
+										y: number;
+										z: number;
+									};
+									dispose?: () => void;
+								};
+								dispose?: () => void;
+						  }
+						| undefined;
+					let pMat: { dispose?: () => void } | undefined;
+
+					if (rt.MeshBuilder?.CreateSphere) {
+						templateMesh = rt.MeshBuilder.CreateSphere(
+							`${descriptor.name}_dot`,
+							{ diameter: 0.08, segments: 6 },
+							root.nativeScene
+						) as typeof templateMesh;
+						if (templateMesh && rt.StandardMaterial) {
+							const sm = new rt.StandardMaterial(`${descriptor.name}_pmat`, root.nativeScene);
+							sm.disableLighting = true;
+							if (rt.Color3?.FromHexString) {
+								sm.emissiveColor = rt.Color3.FromHexString(descriptor.props.color ?? '#22d3ee');
+							}
+							pMat = sm as { dispose?: () => void };
+							templateMesh.material = sm;
+						}
+						if (templateMesh && typeof templateMesh.createInstance === 'function') {
+							templateMesh.isVisible = false;
+							for (let i = 0; i < count; i++) {
+								const inst = templateMesh.createInstance(`${descriptor.name}_p${i}`);
+								inst.parent = computeNode;
+								const angle = (i / count) * Math.PI * 6;
+								const rad = 1.2 + (i % 40) * 0.045;
+								if (inst.position?.set) {
+									inst.position.set(
+										Math.cos(angle) * rad,
+										((i % 15) - 7) * 0.08,
+										Math.sin(angle) * rad
+									);
+								}
+								instances.push(inst);
+							}
+						}
+					}
+
+					computeNode.__ussgParticles = instances;
+					const baseComputeDispose = computeNode.dispose as (() => void) | undefined;
+					computeNode.dispose = () => {
+						for (const inst of instances) {
+							inst.dispose?.();
+						}
+						pMat?.dispose?.();
+						templateMesh?.dispose?.();
+						baseComputeDispose?.call(computeNode);
+					};
+					return computeNode;
+				}
+
 				// 6. Live Mesh / RigidBody / GLTF Asset / Proxy
 				const geomMethodMap: Record<string, string> = {
 					box: 'CreateBox',
@@ -592,8 +709,6 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						[descriptor.name, vec3(pos[0], pos[1], pos[2])],
 						root.nativeScene
 					);
-				} else if (descriptor.type === 'compute' && rt.TransformNode) {
-					nativeObj = new rt.TransformNode(descriptor.name, root.nativeScene);
 				}
 
 				if (nativeObj) {
@@ -692,6 +807,23 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						(nativeObj as Record<string, unknown>).material = stdMat;
 					}
 
+					if (typeof nativeObj === 'object') {
+						(nativeObj as Record<string, unknown>).receiveShadows =
+							descriptor.props.receiveShadow !== false;
+						if (descriptor.props.castShadow !== false) {
+							const gens = (
+								root.nativeScene as {
+									__ussgShadowGenerators?: Array<{
+										addShadowCaster?: (mesh: unknown, includeDescendants?: boolean) => void;
+									}>;
+								}
+							).__ussgShadowGenerators;
+							for (const sg of gens ?? []) {
+								sg.addShadowCaster?.(nativeObj, true);
+							}
+						}
+					}
+
 					if (
 						descriptor.type === 'asset' &&
 						descriptor.props.assetKind === 'gltf' &&
@@ -702,9 +834,37 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						const splitIdx = url.lastIndexOf('/');
 						const rootUrl = splitIdx >= 0 ? url.slice(0, splitIdx + 1) : '/';
 						const fileName = splitIdx >= 0 ? url.slice(splitIdx + 1) : url;
-						void rt.SceneLoader.ImportMeshAsync('', rootUrl, fileName, root.nativeScene).catch(
-							() => undefined
-						);
+						void rt.SceneLoader.ImportMeshAsync('', rootUrl, fileName, root.nativeScene)
+							.then((res) => {
+								for (const m of res?.meshes ?? []) {
+									if (m && typeof m === 'object') {
+										const rec = m as Record<string, unknown>;
+										if (!rec.parent && nativeObj) {
+											rec.parent = nativeObj;
+										}
+										rec.receiveShadows = descriptor.props.receiveShadow !== false;
+									}
+								}
+								const groups = res?.animationGroups ?? [];
+								if (groups.length > 0 && descriptor.props.autoplay !== false) {
+									if (typeof descriptor.props.animation === 'number') {
+										groups[descriptor.props.animation]?.play?.(true);
+									} else if (typeof descriptor.props.animation === 'string') {
+										groups.find((g) => g.name === descriptor.props.animation)?.play?.(true);
+									} else {
+										for (const g of groups) g.play?.(true);
+									}
+								}
+								descriptor.props.onload?.({
+									key: descriptor.props.assetKey ?? descriptor.name,
+									url,
+									animations: groups.map((g, idx) => g.name ?? `Group_${idx}`),
+									meshes: res?.meshes?.length ?? 0
+								});
+							})
+							.catch((err) => {
+								descriptor.props.onerror?.(err instanceof Error ? err : new Error(String(err)));
+							});
 					}
 
 					if (createdMaterial) {
@@ -764,6 +924,7 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 
 		onRenderFrame(root, nodes, elapsed, dt, orbit): Partial<RenderPassStats> | void {
 			let meshCount = 0;
+			let computeParticles = 0;
 			for (const n of nodes) {
 				if (n.props.visible === false) continue;
 
@@ -791,6 +952,50 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						cam.alpha = -orbit.yaw + Math.PI * 0.5;
 						cam.beta = Math.max(0.2, Math.min(Math.PI - 0.2, Math.PI * 0.5 - orbit.pitch));
 						cam.radius = orbit.distance;
+					}
+
+					if (n.type === 'compute') {
+						const particles = (
+							n.nativeHandle as {
+								__ussgParticles?: Array<{
+									position?: {
+										set?: (x: number, y: number, z: number) => void;
+										x: number;
+										y: number;
+										z: number;
+									};
+								}>;
+							}
+						).__ussgParticles;
+						if (particles?.length) {
+							computeParticles += particles.length;
+							const speedMul = n.props.speed ?? 1;
+							const mode = n.props.computeMode ?? 'galaxy';
+							for (let i = 0; i < particles.length; i++) {
+								const p = particles[i];
+								const t = elapsed * 0.45 * speedMul + i * 0.14;
+								const rad = 1.15 + (i % 35) * 0.055;
+								let px = Math.cos(t) * rad;
+								let py = ((i % 15) - 7) * 0.08;
+								let pz = Math.sin(t) * rad;
+								if (mode === 'wave') {
+									px = ((i % 15) - 7) * 0.28;
+									pz = (Math.floor(i / 15) - 4) * 0.28;
+									py = Math.sin(px * 1.6 + elapsed * 2.2) * 0.45;
+								} else if (mode === 'vortex') {
+									px = Math.cos(t * 1.4) * rad;
+									pz = Math.sin(t * 1.4) * rad;
+									py = Math.sin(t * 2.1) * 0.65;
+								}
+								if (p.position?.set) {
+									p.position.set(px, py, pz);
+								} else if (p.position) {
+									p.position.x = px;
+									p.position.y = py;
+									p.position.z = pz;
+								}
+							}
+						}
 					}
 				}
 
@@ -822,7 +1027,8 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 			const activeLen = scene?.getActiveMeshes?.().length ?? meshCount;
 			return {
 				drawCalls: Math.max(1, activeLen),
-				triangles: activeLen * 240
+				triangles: activeLen * 240,
+				computeParticles
 			};
 		},
 

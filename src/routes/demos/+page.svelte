@@ -12,6 +12,7 @@
 		HOLOGRAM_SHADER,
 		Inspector,
 		Joint,
+		Layer,
 		Light,
 		Mesh,
 		RigidBody,
@@ -30,6 +31,8 @@
 
 	let activeEngine = $state<EngineChoice>('three');
 	let liveAdapter = $state<RenderAdapter | null>(null);
+	let hudOverlayAdapter = $state<RenderAdapter | null>(null);
+	let hybridHudEnabled = $state(true);
 	let loadingStatus = $state<'loading' | 'ready' | 'error'>('loading');
 	let loadingDetail = $state('Dynamically importing native WebGPU/WebGL2 runtime...');
 	let stageRef = $state<StageController | null>(null);
@@ -108,28 +111,41 @@ pnpm dev`;
 
 		try {
 			if (choice === 'three') {
-				loadingDetail = 'Loading three (r187) runtime bundle...';
-				const threeMod = await import('three');
+				loadingDetail = 'Loading three (r187) + pixi.js HUD overlay runtime...';
+				const [threeMod, pixiMod] = await Promise.all([import('three'), import('pixi.js')]);
 				const runtime = threeMod as unknown as ThreeRuntimeNamespace;
+				hudOverlayAdapter ??= createPixiAdapter({
+					runtime: pixiMod as unknown as PixiRuntimeNamespace,
+					clearBeforeRender: false
+				});
 				liveAdapter = createThreeAdapter({ runtime });
 				loadingStatus = 'ready';
-				loadingDetail = 'Mounted real THREE.WebGLRenderer + THREE.Scene + Raycaster + Points';
+				loadingDetail =
+					'Mounted THREE.WebGLRenderer + ShadowMap + Points + Pass-2 PIXI.Application HUD';
 			} else if (choice === 'pixi') {
 				loadingDetail = 'Loading pixi.js (v8.23) runtime bundle...';
 				const pixiMod = await import('pixi.js');
 				const runtime = pixiMod as unknown as PixiRuntimeNamespace;
+				hudOverlayAdapter ??= createPixiAdapter({ runtime, clearBeforeRender: false });
 				liveAdapter = createPixiAdapter({ runtime });
 				loadingStatus = 'ready';
 				loadingDetail =
 					'Mounted real PIXI.Application (WebGPU/WebGL2) + Graphics + Text + Bounds Raycast';
 			} else {
-				loadingDetail = 'Loading @babylonjs/core (v9.38) runtime bundle...';
-				const babylonMod = await import('@babylonjs/core');
+				loadingDetail = 'Loading @babylonjs/core (v9.38) + pixi.js HUD overlay runtime...';
+				const [babylonMod, pixiMod] = await Promise.all([
+					import('@babylonjs/core'),
+					import('pixi.js')
+				]);
 				const runtime = babylonMod as unknown as BabylonRuntimeNamespace;
+				hudOverlayAdapter ??= createPixiAdapter({
+					runtime: pixiMod as unknown as PixiRuntimeNamespace,
+					clearBeforeRender: false
+				});
 				liveAdapter = createBabylonAdapter({ runtime });
 				loadingStatus = 'ready';
 				loadingDetail =
-					'Mounted real BABYLON.WebGPUEngine / Engine + ArcRotateCamera + DynamicTexture';
+					'Mounted BABYLON.WebGPUEngine / Engine + Instanced Compute + Shadows + Pass-2 Pixi HUD';
 			}
 		} catch (err) {
 			loadingStatus = 'error';
@@ -219,7 +235,14 @@ pnpm dev`;
 				>
 					<Camera type="orbit" fov={48} position={[0, 2.1, 6.2]} />
 					<Light type="hemispheric" intensity={1.15} color="#e0f2fe" />
-					<Light type="directional" position={[4, 6, 4]} intensity={1.35} color="#ffffff" />
+					<Light
+						type="directional"
+						position={[4, 6, 4]}
+						intensity={1.35}
+						color="#ffffff"
+						castShadow
+						shadowMapSize={1024}
+					/>
 
 					{#if activeEngine === 'pixi'}
 						<Compute mode="boids" particles={160} color="#22d3ee" />
@@ -307,6 +330,31 @@ pnpm dev`;
 							restLength={2.3}
 							stiffness={12}
 						/>
+						<Mesh
+							name="Shadow Receiver Pedestal"
+							geometry="cylinder"
+							position={[0, -1.55, 0]}
+							scale={[4.2, 0.08, 4.2]}
+							color="#0f172a"
+							metalness={0.2}
+							roughness={0.85}
+							autoRotate={false}
+							castShadow={false}
+							receiveShadow={true}
+						/>
+
+						{#if hybridHudEnabled && hudOverlayAdapter}
+							<Layer adapter={hudOverlayAdapter} mode="2d-hud" blockPointerEvents={true}>
+								<Sprite
+									name="Native Hybrid Pixi HUD"
+									position={[24, 64, 0]}
+									size={[248, 70]}
+									color="#22d3ee"
+									text="Hybrid PixiJS v8 HUD"
+									subtext="Pass 2 Overlay · Click Blocks 3D"
+								/>
+							</Layer>
+						{/if}
 					{/if}
 
 					<Inspector open={true} />
@@ -330,14 +378,24 @@ pnpm dev`;
 				<span class="font-mono text-xs">{lastHitText}</span>
 			</Callout>
 			{#if stageRef && activeEngine !== 'pixi'}
-				<Button
-					size="sm"
-					variant="soft"
-					color="primary"
-					onclick={() => stageRef?.physics.applyImpulseAll(stageRef.nodes.values(), 5.2)}
-				>
-					Impulse Native RigidBodies
-				</Button>
+				<div class="flex flex-wrap gap-2">
+					<Button
+						size="sm"
+						variant={hybridHudEnabled ? 'soft' : 'outline'}
+						color="success"
+						onclick={() => (hybridHudEnabled = !hybridHudEnabled)}
+					>
+						Hybrid Pixi HUD: {hybridHudEnabled ? 'ON' : 'OFF'}
+					</Button>
+					<Button
+						size="sm"
+						variant="soft"
+						color="primary"
+						onclick={() => stageRef?.physics.applyImpulseAll(stageRef.nodes.values(), 5.2)}
+					>
+						Impulse Native RigidBodies
+					</Button>
+				</div>
 			{/if}
 		</div>
 

@@ -146,11 +146,14 @@ export interface SceneNodeProps {
 	shader?: ShaderSource;
 	autoRotate?: boolean;
 	rotationSpeed?: number;
+	castShadow?: boolean;
+	receiveShadow?: boolean;
 
 	// Lighting
 	lightType?: LightKind;
 	intensity?: number;
 	direction?: Vec3;
+	shadowMapSize?: number;
 
 	// Camera
 	cameraType?: CameraKind;
@@ -190,6 +193,10 @@ export interface SceneNodeProps {
 	assetUrl?: string;
 	assetKind?: 'gltf' | 'hdri' | 'spritesheet' | 'texture' | 'wgsl';
 	assetFormat?: string;
+	autoplay?: boolean;
+	animation?: string | number;
+	onload?: (info: { key: string; url: string; animations: string[]; meshes: number }) => void;
+	onerror?: (error: Error) => void;
 
 	// RigidBody Physics, Elasticity & Buoyancy
 	physics?: PhysicsBodyProps;
@@ -267,7 +274,7 @@ export interface RenderAdapter {
 	readonly initSnippet: string;
 	createRoot(
 		canvas: HTMLCanvasElement,
-		options: { backend: BackendPreference; sharedGpuDevice?: unknown }
+		options: { backend: BackendPreference; sharedGpuDevice?: unknown; transparent?: boolean }
 	): Promise<AdapterRootHandle>;
 	createNode(root: AdapterRootHandle, descriptor: SceneNodeDescriptor): unknown;
 	appendChild(root: AdapterRootHandle, parentId: string | null, childId: string): void;

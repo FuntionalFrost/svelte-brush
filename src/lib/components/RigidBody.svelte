@@ -37,6 +37,8 @@
 		emissive?: string;
 		opacity?: number;
 		visible?: boolean;
+		castShadow?: boolean;
+		receiveShadow?: boolean;
 		shader?: ShaderSource;
 		oncollide?: (event: CollisionEvent) => void;
 		onclick?: (event: USSGPointerEvent) => void;
@@ -76,6 +78,8 @@
 		emissive,
 		opacity = 0.96,
 		visible = true,
+		castShadow = true,
+		receiveShadow = true,
 		shader,
 		oncollide,
 		onclick,
@@ -100,6 +104,8 @@
 				emissive,
 				opacity,
 				visible,
+				castShadow,
+				receiveShadow,
 				shader,
 				autoRotate: false,
 				physics: {

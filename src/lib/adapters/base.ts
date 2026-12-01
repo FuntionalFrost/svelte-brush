@@ -29,7 +29,8 @@ export interface EngineAdapterConfig {
 	onCreateRoot?: (
 		canvas: HTMLCanvasElement,
 		backend: ResolvedBackend,
-		sharedGpuDevice: unknown
+		sharedGpuDevice: unknown,
+		transparent?: boolean
 	) => Promise<{
 		nativeEngine?: unknown;
 		nativeScene?: unknown;
@@ -139,7 +140,7 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 
 		async createRoot(
 			canvas: HTMLCanvasElement,
-			options: { backend: BackendPreference; sharedGpuDevice?: unknown }
+			options: { backend: BackendPreference; sharedGpuDevice?: unknown; transparent?: boolean }
 		): Promise<AdapterRootHandle> {
 			const initialBackend: ResolvedBackend = options.backend === 'webgl2' ? 'webgl2' : 'webgpu';
 			const sharedGpuDevice =
@@ -157,7 +158,7 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 			canvas.height = Math.round(height * dpr);
 
 			const hooks = config.onCreateRoot
-				? await config.onCreateRoot(canvas, initialBackend, sharedGpuDevice)
+				? await config.onCreateRoot(canvas, initialBackend, sharedGpuDevice, options.transparent)
 				: {};
 
 			const resolvedBackend = hooks.resolvedBackend ?? initialBackend;

@@ -8,6 +8,8 @@
 		intensity?: number;
 		position?: Vec3;
 		direction?: Vec3;
+		castShadow?: boolean;
+		shadowMapSize?: number;
 		visible?: boolean;
 	}
 </script>
@@ -22,6 +24,8 @@
 		intensity = 1.05,
 		position = [3, 5, 4],
 		direction = [0.6, 0.85, 0.7],
+		castShadow = false,
+		shadowMapSize = 1024,
 		visible = true
 	}: LightProps = $props();
 
@@ -34,6 +38,8 @@
 			intensity,
 			position,
 			direction,
+			castShadow,
+			shadowMapSize,
 			visible
 		}
 	}));

@@ -21,6 +21,12 @@
 		rotationSpeed?: number;
 		visible?: boolean;
 		opacity?: number;
+		castShadow?: boolean;
+		receiveShadow?: boolean;
+		autoplay?: boolean;
+		animation?: string | number;
+		onload?: (info: { key: string; url: string; animations: string[]; meshes: number }) => void;
+		onerror?: (error: Error) => void;
 		onclick?: (event: USSGPointerEvent) => void;
 		onpointerover?: (event: USSGPointerEvent) => void;
 		onpointerout?: (event: USSGPointerEvent) => void;
@@ -50,6 +56,12 @@
 		rotationSpeed = 0.65,
 		visible = true,
 		opacity = 0.98,
+		castShadow = true,
+		receiveShadow = true,
+		autoplay = true,
+		animation,
+		onload,
+		onerror,
 		onclick,
 		onpointerover,
 		onpointerout,
@@ -79,6 +91,12 @@
 				rotationSpeed,
 				visible,
 				opacity,
+				castShadow,
+				receiveShadow,
+				autoplay,
+				animation,
+				onload,
+				onerror,
 				badge: kind.toUpperCase(),
 				onclick,
 				onpointerover,

@@ -1476,4 +1476,257 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 		expect((group.nativeHandle as MockObject3D).children).not.toContain(shaderMesh.nativeHandle);
 		adapter.destroyRoot(root);
 	});
+
+	it('wires Babylon Compute instances, ShadowGenerator, GLTF animations, Three AnimationMixer, and transparent Layer HUD init', async () => {
+		const addShadowCasterSpy = vi.fn();
+		const playAnimGroupSpy = vi.fn();
+		const onLoadBabylonSpy = vi.fn();
+		const setInstancePosSpy = vi.fn();
+
+		const bAdapter = createBabylonAdapter({
+			runtime: {
+				Engine: class {
+					beginFrame = vi.fn();
+					endFrame = vi.fn();
+					dispose = vi.fn();
+				},
+				Scene: class {
+					render = vi.fn();
+					dispose = vi.fn();
+				},
+				Vector3: class {
+					constructor(
+						public x = 0,
+						public y = 0,
+						public z = 0
+					) {}
+				},
+				Color3: { FromHexString: (hex: string) => ({ hex }) },
+				TransformNode: class {
+					[key: string]: unknown;
+					dispose = vi.fn();
+				},
+				StandardMaterial: class {
+					[key: string]: unknown;
+					dispose = vi.fn();
+				},
+				DirectionalLight: class {
+					[key: string]: unknown;
+					dispose = vi.fn();
+				},
+				ShadowGenerator: class {
+					addShadowCaster = addShadowCasterSpy;
+					dispose = vi.fn();
+				},
+				SceneLoader: {
+					ImportMeshAsync: vi.fn(async () => ({
+						meshes: [{ name: 'part', parent: null, receiveShadows: false }],
+						animationGroups: [{ name: 'Spin', play: playAnimGroupSpy }]
+					}))
+				},
+				MeshBuilder: {
+					CreateSphere: () => ({
+						isVisible: true,
+						material: null,
+						createInstance: () => ({
+							parent: null,
+							position: { x: 0, y: 0, z: 0, set: setInstancePosSpy },
+							dispose: vi.fn()
+						}),
+						dispose: vi.fn()
+					}),
+					CreateBox: (name) => ({ name, parent: null, receiveShadows: false, dispose: vi.fn() })
+				}
+			}
+		});
+
+		const bRoot = await bAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		const bLight: SceneNodeDescriptor = {
+			id: 'b-sun',
+			type: 'light',
+			name: 'Sun',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { lightType: 'directional', castShadow: true, shadowMapSize: 2048 }
+		};
+		bLight.nativeHandle = bAdapter.createNode(bRoot, bLight);
+
+		const bCompute: SceneNodeDescriptor = {
+			id: 'b-comp',
+			type: 'compute',
+			name: 'Galaxy',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { particles: 16, computeMode: 'galaxy', color: '#22d3ee' }
+		};
+		bCompute.nativeHandle = bAdapter.createNode(bRoot, bCompute);
+
+		const bAsset: SceneNodeDescriptor = {
+			id: 'b-gltf',
+			type: 'asset',
+			name: 'Reactor',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: {
+				geometry: 'box',
+				assetKey: 'reactor',
+				assetKind: 'gltf',
+				assetUrl: '/assets/models/core-reactor.glb',
+				castShadow: true,
+				receiveShadow: true,
+				autoplay: true,
+				onload: onLoadBabylonSpy
+			}
+		};
+		bAsset.nativeHandle = bAdapter.createNode(bRoot, bAsset);
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(addShadowCasterSpy).toHaveBeenCalled();
+		expect(playAnimGroupSpy).toHaveBeenCalledWith(true);
+		expect(onLoadBabylonSpy).toHaveBeenCalledWith({
+			key: 'reactor',
+			url: '/assets/models/core-reactor.glb',
+			animations: ['Spin'],
+			meshes: 1
+		});
+
+		const bStats = bAdapter.renderPass(bRoot, [bLight, bCompute, bAsset], 0.016, 1.2, {
+			clear: true,
+			passIndex: 0
+		});
+		expect(bStats.computeParticles).toBe(16);
+		expect(setInstancePosSpy).toHaveBeenCalled();
+		bAdapter.destroyRoot(bRoot);
+
+		// Three.js shadows + AnimationMixer + onload + Pixi transparent overlay Layer
+		const mixerPlaySpy = vi.fn();
+		const mixerUpdateSpy = vi.fn();
+		const onLoadThreeSpy = vi.fn();
+		const mapSizeSetSpy = vi.fn();
+		const renderer = {
+			shadowMap: { enabled: false },
+			setSize: vi.fn(),
+			render: vi.fn(),
+			dispose: vi.fn()
+		};
+		class MockThreeObj {
+			[key: string]: unknown;
+			position = { set: vi.fn() };
+			rotation = { set: vi.fn() };
+			scale = { set: vi.fn() };
+			add = vi.fn();
+			remove = vi.fn();
+		}
+
+		const tAdapter = createThreeAdapter({
+			runtime: {
+				WebGLRenderer: class {
+					shadowMap = renderer.shadowMap;
+					setSize = renderer.setSize;
+					render = renderer.render;
+					dispose = renderer.dispose;
+				},
+				Scene: class extends MockThreeObj {
+					children: unknown[] = [];
+				},
+				BoxGeometry: class {
+					dispose = vi.fn();
+				},
+				MeshPhysicalMaterial: class {
+					dispose = vi.fn();
+				},
+				Mesh: class extends MockThreeObj {},
+				DirectionalLight: class extends MockThreeObj {
+					castShadow = false;
+					shadow = { mapSize: { set: mapSizeSetSpy } };
+				},
+				GLTFLoader: class {
+					loadAsync = vi.fn(async () => ({
+						scene: { traverse: vi.fn() },
+						animations: [{ name: 'Idle' }]
+					}));
+				},
+				AnimationMixer: class {
+					clipAction = () => ({ play: mixerPlaySpy });
+					update = mixerUpdateSpy;
+				}
+			}
+		});
+
+		const tRoot = await tAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		expect(renderer.shadowMap.enabled).toBe(true);
+
+		const tLight: SceneNodeDescriptor = {
+			id: 't-sun',
+			type: 'light',
+			name: 'Sun',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { lightType: 'directional', castShadow: true, shadowMapSize: 2048 }
+		};
+		tLight.nativeHandle = tAdapter.createNode(tRoot, tLight);
+		expect((tLight.nativeHandle as { castShadow?: boolean }).castShadow).toBe(true);
+		expect(mapSizeSetSpy).toHaveBeenCalledWith(2048, 2048);
+
+		const tAsset: SceneNodeDescriptor = {
+			id: 't-gltf',
+			type: 'asset',
+			name: 'ReactorThree',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: {
+				geometry: 'box',
+				assetKey: 'reactor-3',
+				assetKind: 'gltf',
+				assetUrl: '/assets/models/core-reactor.glb',
+				castShadow: true,
+				receiveShadow: true,
+				animation: 'Idle',
+				autoplay: true,
+				onload: onLoadThreeSpy
+			}
+		};
+		tAsset.nativeHandle = tAdapter.createNode(tRoot, tAsset);
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(mixerPlaySpy).toHaveBeenCalledOnce();
+		expect(onLoadThreeSpy).toHaveBeenCalledWith({
+			key: 'reactor-3',
+			url: '/assets/models/core-reactor.glb',
+			animations: ['Idle'],
+			meshes: 1
+		});
+
+		tAdapter.renderPass(tRoot, [tLight, tAsset], 0.025, 1.0, { clear: true, passIndex: 0 });
+		expect(mixerUpdateSpy).toHaveBeenCalledWith(0.025);
+		tAdapter.destroyRoot(tRoot);
+
+		// Pixi transparent overlay mode
+		const pixiInitSpy = vi.fn(async () => undefined);
+		const pOverlay = createPixiAdapter({
+			runtime: {
+				Application: class {
+					stage = { addChild: vi.fn() };
+					init = pixiInitSpy;
+				}
+			}
+		});
+		const pRoot = await pOverlay.createRoot(createMockCanvas(), {
+			backend: 'webgl2',
+			transparent: true
+		});
+		expect(pixiInitSpy).toHaveBeenCalledWith(expect.objectContaining({ backgroundAlpha: 0 }));
+		pOverlay.destroyRoot(pRoot);
+	});
 });
