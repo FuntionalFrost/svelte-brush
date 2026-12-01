@@ -21,6 +21,7 @@ import {
 import { isHardwareGpuDevice, WebGPUComputeRunner } from './core/compute-gpu.js';
 import { PhysicsWorld } from './core/physics.svelte.js';
 import { ResourceRegistry } from './core/registry.svelte.js';
+import { panOrbitTarget } from './core/renderer-engine.js';
 import { FrameScheduler } from './core/scheduler.svelte.js';
 import { BOIDS_COMPUTE_WGSL, HOLOGRAM_SHADER } from './core/shader.js';
 import type { CollisionEvent, SceneNodeDescriptor } from './core/types.js';
@@ -1728,5 +1729,111 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 		});
 		expect(pixiInitSpy).toHaveBeenCalledWith(expect.objectContaining({ backgroundAlpha: 0 }));
 		pOverlay.destroyRoot(pRoot);
+	});
+
+	it('computes clamped orbit pan targets and syncs orbit.target to Babylon and Three cameras', async () => {
+		const initial = {
+			yaw: 0,
+			pitch: 0,
+			distance: 6,
+			target: [0, 0, 0] as [number, number, number]
+		};
+		const pannedRight = panOrbitTarget(initial, 100, -50);
+		expect(pannedRight[0]).toBeLessThan(0);
+		expect(pannedRight[1]).toBeLessThan(0);
+
+		const clamped = panOrbitTarget(
+			{ yaw: -0.6, pitch: 0.2, distance: 6, target: [4.4, 4.4, 4.4] },
+			-10000,
+			10000
+		);
+		expect(clamped).toEqual([4.5, 4.5, 4.5]);
+
+		const camTargetSetSpy = vi.fn();
+		const bAdapter = createBabylonAdapter({
+			runtime: {
+				Engine: class {
+					beginFrame = vi.fn();
+					endFrame = vi.fn();
+					dispose = vi.fn();
+				},
+				Scene: class {
+					activeCamera: unknown = null;
+					render = vi.fn();
+					dispose = vi.fn();
+				},
+				Vector3: class {
+					constructor(
+						public x = 0,
+						public y = 0,
+						public z = 0
+					) {}
+				},
+				ArcRotateCamera: class {
+					[key: string]: unknown;
+					alpha = 0;
+					beta = 0;
+					radius = 5;
+					target = { x: 0, y: 0, z: 0, set: camTargetSetSpy };
+					dispose = vi.fn();
+				}
+			}
+		});
+		const bRoot = await bAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		const bCam: SceneNodeDescriptor = {
+			id: 'b-pan-cam',
+			type: 'camera',
+			name: 'Cam',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { cameraType: 'orbit' }
+		};
+		bCam.nativeHandle = bAdapter.createNode(bRoot, bCam);
+		syncRootInteractiveState(bRoot, {
+			orbit: { yaw: 0.4, pitch: 0.2, distance: 5.5, target: [1.2, -0.5, 0.8] }
+		});
+		bAdapter.renderPass(bRoot, [bCam], 0.016, 0.5, { clear: true, passIndex: 0 });
+		expect(camTargetSetSpy).toHaveBeenCalledWith(1.2, -0.5, 0.8);
+		bAdapter.destroyRoot(bRoot);
+
+		const lookAtSpy = vi.fn();
+		const tAdapter = createThreeAdapter({
+			runtime: {
+				WebGLRenderer: class {
+					setSize = vi.fn();
+					render = vi.fn();
+					dispose = vi.fn();
+				},
+				Scene: class {
+					children: unknown[] = [];
+					add = vi.fn();
+				},
+				PerspectiveCamera: class {
+					[key: string]: unknown;
+					position = { set: vi.fn() };
+					lookAt = lookAtSpy;
+				}
+			}
+		});
+		const tRoot = await tAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		const tCam: SceneNodeDescriptor = {
+			id: 't-pan-cam',
+			type: 'camera',
+			name: 'Cam3',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { cameraType: 'orbit' }
+		};
+		tCam.nativeHandle = tAdapter.createNode(tRoot, tCam);
+		syncRootInteractiveState(tRoot, {
+			orbit: { yaw: 0, pitch: 0, distance: 5, target: [-0.6, 1.1, 0.4] }
+		});
+		tAdapter.renderPass(tRoot, [tCam], 0.016, 0.5, { clear: true, passIndex: 0 });
+		expect(lookAtSpy).toHaveBeenCalledWith(-0.6, 1.1, 0.4);
+		tAdapter.destroyRoot(tRoot);
 	});
 });

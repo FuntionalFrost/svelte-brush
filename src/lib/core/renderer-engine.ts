@@ -28,6 +28,37 @@ export interface OrbitState {
 	yaw: number;
 	pitch: number;
 	distance: number;
+	target?: Vec3;
+}
+
+/**
+ * Applies screen-space pan deltas (pixels) to an OrbitState target along the camera's local right/up axes.
+ */
+export function panOrbitTarget(
+	orbit: OrbitState,
+	dx: number,
+	dy: number,
+	sensitivity = 0.0022
+): Vec3 {
+	const cosY = Math.cos(orbit.yaw);
+	const sinY = Math.sin(orbit.yaw);
+	const cosP = Math.cos(orbit.pitch);
+	const sinP = Math.sin(orbit.pitch);
+
+	const scale = orbit.distance * sensitivity;
+	const rightX = cosY;
+	const rightZ = -sinY;
+	const upX = -sinY * sinP;
+	const upY = cosP;
+	const upZ = -cosY * sinP;
+
+	const prev = orbit.target ?? [0, 0, 0];
+	const clamp = (v: number) => Math.max(-4.5, Math.min(4.5, v));
+	return [
+		clamp(prev[0] - rightX * dx * scale + upX * dy * scale),
+		clamp(prev[1] + upY * dy * scale),
+		clamp(prev[2] - rightZ * dx * scale + upZ * dy * scale)
+	];
 }
 
 export interface FluidOverlayState {
@@ -348,13 +379,17 @@ function projectToScreen(
 	const cosY = Math.cos(orbit.yaw);
 	const sinY = Math.sin(orbit.yaw);
 
-	const camPos: Vec3 = [
+	const tx = orbit.target?.[0] ?? 0;
+	const ty = orbit.target?.[1] ?? 0;
+	const tz = orbit.target?.[2] ?? 0;
+	const offset: Vec3 = [
 		orbit.distance * cosP * sinY,
 		orbit.distance * sinP,
 		orbit.distance * cosP * cosY
 	];
+	const camPos: Vec3 = [tx + offset[0], ty + offset[1], tz + offset[2]];
 
-	const forward = normalizeVec3([-camPos[0], -camPos[1], -camPos[2]]);
+	const forward = normalizeVec3([-offset[0], -offset[1], -offset[2]]);
 	const worldUp: Vec3 = [0, 1, 0];
 	const right = normalizeVec3(crossVec3(forward, worldUp));
 	const up = crossVec3(right, forward);

@@ -35,7 +35,8 @@
 		setStageContext,
 		StageController
 	} from '../core/context.svelte.js';
-	import type { RaycastHit } from '../core/types.js';
+	import type { RaycastHit, Vec3 } from '../core/types.js';
+	import { panOrbitTarget, type OrbitState } from '../core/renderer-engine.js';
 
 	let {
 		adapter,
@@ -69,12 +70,26 @@
 	let containerEl = $state<HTMLDivElement | null>(null);
 	let canvasEl = $state<HTMLCanvasElement | null>(null);
 
-	let orbitState = { yaw: 0.55, pitch: 0.34, distance: 6.4 };
+	let orbitState: OrbitState = {
+		yaw: 0.55,
+		pitch: 0.34,
+		distance: 6.4,
+		target: [0, 0, 0] as Vec3
+	};
+	let activePointers: Record<number, { x: number; y: number }> = {};
+	let pinchState: {
+		prevDist: number;
+		prevMidX: number;
+		prevMidY: number;
+	} | null = null;
 	let dragState: {
 		active: boolean;
+		mode: 'orbit' | 'pan';
 		moved: boolean;
 		startX: number;
 		startY: number;
+		lastX: number;
+		lastY: number;
 		startYaw: number;
 		startPitch: number;
 	} | null = null;
@@ -311,28 +326,91 @@
 		return { hit: hitPrimary, blocked3D: false };
 	}
 
+	function getPinchMetrics() {
+		const pts = Object.values(activePointers);
+		if (pts.length < 2) return null;
+		const [p1, p2] = pts;
+		return {
+			dist: Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+			midX: (p1.x + p2.x) * 0.5,
+			midY: (p1.y + p2.y) * 0.5
+		};
+	}
+
 	function handlePointerDown(event: PointerEvent) {
 		if (!interactiveOrbit || !canvasEl) return;
+		activePointers[event.pointerId] = { x: event.clientX, y: event.clientY };
+		try {
+			canvasEl.setPointerCapture?.(event.pointerId);
+		} catch {
+			// Ignore synthetic or non-active pointer capture errors
+		}
+
+		const pinch = getPinchMetrics();
+		if (pinch) {
+			pinchState = {
+				prevDist: pinch.dist,
+				prevMidX: pinch.midX,
+				prevMidY: pinch.midY
+			};
+			if (dragState) dragState.moved = true;
+			return;
+		}
+
+		pinchState = null;
 		dragState = {
 			active: true,
+			mode: event.button === 2 || event.shiftKey ? 'pan' : 'orbit',
 			moved: false,
 			startX: event.clientX,
 			startY: event.clientY,
+			lastX: event.clientX,
+			lastY: event.clientY,
 			startYaw: orbitState.yaw,
 			startPitch: orbitState.pitch
 		};
-		canvasEl.setPointerCapture?.(event.pointerId);
 	}
 
 	function handlePointerMove(event: PointerEvent) {
+		if (event.pointerId in activePointers) {
+			activePointers[event.pointerId] = { x: event.clientX, y: event.clientY };
+		}
+
+		const pinch = getPinchMetrics();
+		if (pinch && pinchState) {
+			const zoomRatio = pinchState.prevDist / pinch.dist;
+			orbitState.distance = Math.max(2.6, Math.min(14, orbitState.distance * zoomRatio));
+
+			const midDx = pinch.midX - pinchState.prevMidX;
+			const midDy = pinch.midY - pinchState.prevMidY;
+			orbitState.target = panOrbitTarget(orbitState, midDx, midDy);
+
+			pinchState = {
+				prevDist: pinch.dist,
+				prevMidX: pinch.midX,
+				prevMidY: pinch.midY
+			};
+			if (dragState) dragState.moved = true;
+			return;
+		}
+
 		if (dragState?.active) {
 			const dx = event.clientX - dragState.startX;
 			const dy = event.clientY - dragState.startY;
+			const stepDx = event.clientX - dragState.lastX;
+			const stepDy = event.clientY - dragState.lastY;
+			dragState.lastX = event.clientX;
+			dragState.lastY = event.clientY;
+
 			if (Math.hypot(dx, dy) > 3) {
 				dragState.moved = true;
 			}
-			orbitState.yaw = dragState.startYaw - dx * 0.008;
-			orbitState.pitch = Math.max(-1.15, Math.min(1.25, dragState.startPitch + dy * 0.007));
+			if (dragState.mode === 'pan') {
+				orbitState.target = panOrbitTarget(orbitState, stepDx, stepDy);
+			} else {
+				orbitState.yaw = dragState.startYaw - dx * 0.008;
+				orbitState.pitch = Math.max(-1.15, Math.min(1.25, dragState.startPitch + dy * 0.007));
+			}
 			return;
 		}
 
@@ -378,13 +456,45 @@
 		}
 	}
 
-	function handlePointerUp(event: PointerEvent) {
+	function releasePointer(event: PointerEvent, allowClick: boolean) {
+		delete activePointers[event.pointerId];
+		try {
+			if (canvasEl?.hasPointerCapture?.(event.pointerId)) {
+				canvasEl.releasePointerCapture(event.pointerId);
+			}
+		} catch {
+			// Ignore if browser already released pointer capture
+		}
+
+		const remaining = Object.values(activePointers);
+		if (remaining.length >= 2) {
+			const pinch = getPinchMetrics();
+			if (pinch) {
+				pinchState = { prevDist: pinch.dist, prevMidX: pinch.midX, prevMidY: pinch.midY };
+			}
+			return;
+		}
+
+		pinchState = null;
+		if (remaining.length === 1) {
+			const [rem] = remaining;
+			dragState = {
+				active: true,
+				mode: 'orbit',
+				moved: true,
+				startX: rem.x,
+				startY: rem.y,
+				lastX: rem.x,
+				lastY: rem.y,
+				startYaw: orbitState.yaw,
+				startPitch: orbitState.pitch
+			};
+			return;
+		}
+
 		const wasMoved = dragState?.moved ?? false;
 		dragState = null;
-		if (canvasEl?.hasPointerCapture?.(event.pointerId)) {
-			canvasEl.releasePointerCapture(event.pointerId);
-		}
-		if (wasMoved) return;
+		if (!allowClick || wasMoved) return;
 
 		const coords = getCanvasLocalCoords(event);
 		if (!coords) return;
@@ -430,7 +540,7 @@
 		// Only capture zoom when holding Ctrl/Meta so normal page scroll is never hijacked
 		if (!event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
-		orbitState.distance = Math.max(3.2, Math.min(12.5, orbitState.distance + event.deltaY * 0.005));
+		orbitState.distance = Math.max(2.6, Math.min(14, orbitState.distance + event.deltaY * 0.005));
 	}
 </script>
 
@@ -441,16 +551,22 @@
 >
 	<canvas
 		bind:this={canvasEl}
-		class="block h-full w-full touch-pan-y select-none {controller.hoveredNodeId
+		class="block h-full w-full touch-none select-none {controller.hoveredNodeId
 			? 'cursor-pointer'
 			: 'cursor-grab active:cursor-grabbing'}"
 		aria-label="Universal Svelte Scene Graph interactive canvas"
 		onpointerdown={handlePointerDown}
 		onpointermove={handlePointerMove}
-		onpointerup={handlePointerUp}
+		onpointerup={(e) => releasePointer(e, true)}
+		onpointercancel={(e) => releasePointer(e, false)}
 		onpointerleave={() => {
 			controller.hoveredNodeId = null;
-			dragState = null;
+			if (Object.keys(activePointers).length === 0) {
+				dragState = null;
+			}
+		}}
+		oncontextmenu={(e) => {
+			if (interactiveOrbit) e.preventDefault();
 		}}
 		onwheel={handleWheel}
 	></canvas>

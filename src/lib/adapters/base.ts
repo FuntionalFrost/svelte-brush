@@ -78,7 +78,8 @@ export interface EngineAdapterConfig {
 const DEFAULT_ORBIT: CanvasRenderContextState['orbit'] = {
 	yaw: 0.52,
 	pitch: 0.32,
-	distance: 6.4
+	distance: 6.4,
+	target: [0, 0, 0]
 };
 
 const ROOT_CONTEXT_MAP = new WeakMap<AdapterRootHandle, CanvasRenderContextState>();

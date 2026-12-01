@@ -609,12 +609,12 @@ const scene = new THREE.Scene();`,
 						position?: { set?: (x: number, y: number, z: number) => void };
 						lookAt?: (x: number, y: number, z: number) => void;
 					};
+					const tgt = orbit.target ?? n.props.target ?? [0, 0, 0];
 					const r = orbit.distance;
 					const cx = Math.sin(orbit.yaw) * Math.cos(orbit.pitch) * r;
 					const cy = Math.sin(orbit.pitch) * r + 0.6;
 					const cz = Math.cos(orbit.yaw) * Math.cos(orbit.pitch) * r;
-					cam.position?.set?.(cx, cy, cz);
-					const tgt = n.props.target ?? [0, 0, 0];
+					cam.position?.set?.(tgt[0] + cx, tgt[1] + cy, tgt[2] + cz);
 					cam.lookAt?.(tgt[0], tgt[1], tgt[2]);
 				}
 

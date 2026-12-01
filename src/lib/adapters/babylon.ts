@@ -948,10 +948,18 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 					mat?.setFloat?.('uTime', elapsed);
 
 					if (n.type === 'camera' && 'alpha' in n.nativeHandle && 'beta' in n.nativeHandle) {
-						const cam = n.nativeHandle as { alpha: number; beta: number; radius: number };
+						const cam = n.nativeHandle as {
+							alpha: number;
+							beta: number;
+							radius: number;
+							target?: unknown;
+						};
 						cam.alpha = -orbit.yaw + Math.PI * 0.5;
 						cam.beta = Math.max(0.2, Math.min(Math.PI - 0.2, Math.PI * 0.5 - orbit.pitch));
 						cam.radius = orbit.distance;
+						if (orbit.target && cam.target) {
+							assignVec3(cam.target, orbit.target);
+						}
 					}
 
 					if (n.type === 'compute') {

@@ -17,6 +17,44 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 		expect(box!.width).toBeGreaterThan(200);
 		expect(box!.height).toBeGreaterThan(200);
 
+		// Exercise single-pointer orbit, Shift+drag pan, and multi-touch pinch-zoom + two-finger pan
+		const cx = box!.x + box!.width * 0.5;
+		const cy = box!.y + box!.height * 0.5;
+		await page.mouse.move(cx, cy);
+		await page.mouse.down();
+		await page.mouse.move(cx + 45, cy - 20, { steps: 4 });
+		await page.mouse.up();
+
+		await page.keyboard.down('Shift');
+		await page.mouse.move(cx, cy);
+		await page.mouse.down();
+		await page.mouse.move(cx - 35, cy + 25, { steps: 4 });
+		await page.mouse.up();
+		await page.keyboard.up('Shift');
+
+		await canvas.evaluate((el) => {
+			const rect = el.getBoundingClientRect();
+			const midX = rect.left + rect.width * 0.5;
+			const midY = rect.top + rect.height * 0.5;
+			const fire = (type: string, pointerId: number, clientX: number, clientY: number) =>
+				el.dispatchEvent(
+					new PointerEvent(type, {
+						bubbles: true,
+						cancelable: true,
+						pointerId,
+						pointerType: 'touch',
+						clientX,
+						clientY
+					})
+				);
+			fire('pointerdown', 101, midX - 40, midY);
+			fire('pointerdown', 102, midX + 40, midY);
+			fire('pointermove', 101, midX - 80, midY - 18);
+			fire('pointermove', 102, midX + 80, midY - 18);
+			fire('pointerup', 102, midX + 80, midY - 18);
+			fire('pointerup', 101, midX - 80, midY - 18);
+		});
+
 		expect(pageErrors).toEqual([]);
 	});
 
