@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Badge, Button, Callout, Card, CodeBlock, Container } from 'yaxa-svelte';
+	import { siteConfig } from '../../site.config.js';
 
 	const closeScript = '</' + 'script>';
 
@@ -23,15 +24,15 @@ ${closeScript}
   </Group>
 
   <RigidBody
-    id="buoy-a"
+    name="Buoyant Sphere"
     bodyType="dynamic"
     collider="sphere"
     buoyancy={1.4}
     restitution={0.88}
     position={[-1.1, 0.6, 0]}
   />
-  <RigidBody id="buoy-b" bodyType="dynamic" collider="box" position={[1.1, 0.9, 0]} />
-  <Joint bodyA="buoy-a" bodyB="buoy-b" type="distance" restLength={2.1} stiffness={24} />
+  <RigidBody name="Coupled Crate" bodyType="dynamic" collider="box" position={[1.1, 0.9, 0]} />
+  <Joint bodyA="Buoyant Sphere" bodyB="Coupled Crate" type="distance" restLength={2.1} stiffness={24} />
 </Stage>`;
 
 	const kitLoaderCode = `// src/routes/+page.ts
@@ -85,18 +86,19 @@ export const load: PageLoad = async ({ fetch }) => {
 			props:
 				'adapter, backend, forceFallback, sharedDevice, interactiveOrbit, physics, onready, onnodeclick',
 			notes:
-				'Manages async WebGPU/WebGL2 initialization, ResizeObserver, offscreen auto-pause, and PhysicsWorld stepping.'
+				'Manages async WebGPU/WebGL2 init, ResizeObserver, offscreen auto-pause, PhysicsWorld stepping, single-pointer orbit, Shift/right-drag pan, and multi-touch pinch-zoom + two-finger pan.'
 		},
 		{
-			name: '<Mesh> & <Group>',
-			props: 'geometry, position, rotation, scale, shader, autoRotate, rotationSpeed, physics',
+			name: '<Mesh>, <Group> & <Light>',
+			props:
+				'geometry, position, rotation, scale, shader, autoRotate, castShadow, receiveShadow, shadowMapSize',
 			notes:
-				'Cross-engine hierarchical 3D transforms with deterministic HMR ResourceRegistry disposal.'
+				'Cross-engine hierarchical 3D transforms, directional/point shadow maps (ShadowGenerator / shadowMap), and deterministic HMR ResourceRegistry disposal.'
 		},
 		{
 			name: '<RigidBody>',
 			props:
-				'bodyType, collider ("sphere" | "box" | "cylinder"), velocity, angularVelocity, restitution, friction, buoyancy, tetherTarget, tetherStiffness, oncollide',
+				'bodyType, collider ("sphere" | "box" | "cylinder"), velocity, angularVelocity, restitution, friction, buoyancy, tetherTarget, tetherStiffness, castShadow, receiveShadow, oncollide',
 			notes:
 				'2-substep solver with shape-specific narrowphase collisions, rotational inertia, Coulomb friction spin, Hookean springs, and Archimedes wave tank buoyancy.'
 		},
@@ -110,22 +112,22 @@ export const load: PageLoad = async ({ fetch }) => {
 		{
 			name: '<Text> & <Asset>',
 			props:
-				'text, subtext, fontSize, align, key, url, kind (gltf | hdri | spritesheet | texture | wgsl)',
+				'text, subtext, fontSize, key, url, kind (gltf | hdri | spritesheet | texture | wgsl), autoplay, animation, onload, onerror',
 			notes:
-				'Billboards 3D scene labels and renders preloaded/streamed binary GLB, HDRI, WGSL, and spritesheet assets.'
+				'Billboards 3D labels, streams binary GLB/HDRI/WGSL/spritesheet assets, plays GLTF AnimationGroup / AnimationMixer clips, and emits load/error callbacks.'
 		},
 		{
 			name: '<Layer> & <Sprite>',
 			props: 'adapter, mode ("2d-hud" | "3d-overlay"), blockPointerEvents, text, subtext, badge',
 			notes:
-				'Multi-pass hybrid composition (e.g. Pixi v8 HUD over Babylon/Three 3D world) blocking 3D raycasts behind 2D HUD hits.'
+				'Multi-pass hybrid composition with automatic aligned transparent overlay canvas over native WebGPU/WebGL2 3D engines, blocking 3D raycasts behind 2D HUD hits.'
 		},
 		{
 			name: '<Compute> & <Inspector>',
 			props:
 				'mode ("galaxy" | "boids" | "vortex" | "wave"), particles, workgroups, wgsl, bind:open',
 			notes:
-				'Hardware GPUComputePipeline dispatcher when WebGPU is active + zero-dependency Scene Tree & telemetry Inspector overlay.'
+				'Animated particle fields across Babylon (instanced), Three (Points), and Pixi (Graphics), paired with standalone WebGPUComputeRunner utilities and live Inspector.'
 		}
 	];
 
@@ -153,6 +155,10 @@ export const load: PageLoad = async ({ fetch }) => {
 		{
 			name: 'useCompute(opts)',
 			desc: 'Adapts particle & workgroup counts dynamically across WebGPU and WebGL2 fallback.'
+		},
+		{
+			name: 'panOrbitTarget(orbit, dx, dy)',
+			desc: 'Camera-basis screen-space pan helper shared across Stage mouse Shift/right-drag, two-finger touch pan, and native Babylon/Three adapters.'
 		}
 	];
 </script>
@@ -163,7 +169,7 @@ export const load: PageLoad = async ({ fetch }) => {
 			<div class="max-w-3xl space-y-3">
 				<div class="flex items-center gap-2">
 					<Badge variant="soft" color="primary">API Documentation</Badge>
-					<Badge variant="outline" color="neutral">v0.1.0</Badge>
+					<Badge variant="outline" color="neutral">v{siteConfig.version}</Badge>
 				</div>
 				<h1 class="text-3xl font-extrabold tracking-tight sm:text-4xl">
 					svelte-brush (USSG) Reference
@@ -267,23 +273,23 @@ export const load: PageLoad = async ({ fetch }) => {
 				</Card>
 				<Card variant="outline" padding="sm">
 					<div class="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
-						Live GLTF &amp; Asset Loading
+						Shadows &amp; Live GLTF Loading
 					</div>
 					<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
-						Routes <code>&lt;Asset kind="gltf" /&gt;</code> into Babylon
-						<code>SceneLoader.ImportMeshAsync</code>, Three <code>GLTFLoader</code>, and Pixi
-						<code>Assets.load</code> with fallback placeholders until hydrated.
+						Wires <code>castShadow</code> / <code>receiveShadow</code> into Babylon
+						<code>ShadowGenerator</code> and Three <code>shadowMap</code>, and streams
+						<code>&lt;Asset kind="gltf" /&gt;</code> with <code>AnimationGroup</code> /
+						<code>AnimationMixer</code> playback and <code>onload</code> / <code>onerror</code> callbacks.
 					</p>
 				</Card>
 				<Card variant="outline" padding="sm">
 					<div class="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
-						Native Raycast &amp; PhysicsBackend
+						Multi-Touch, Raycast &amp; PhysicsBackend
 					</div>
 					<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
-						Delegates pointer picking via <code>adapter.raycast()</code> to Babylon
-						<code>scene.pick</code>
-						and Three
-						<code>Raycaster</code>, and swaps TS physics for WASM engines via
+						Supports orbit drag, Shift/right-drag pan, and multi-touch pinch/two-finger pan
+						alongside
+						<code>adapter.raycast()</code> and pluggable WASM solvers via
 						<code>physics.setBackend(PhysicsBackend)</code>.
 					</p>
 				</Card>

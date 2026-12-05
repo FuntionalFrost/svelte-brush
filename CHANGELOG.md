@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+### Added & Fixed
+
+- **Viewport Touch & Pan Controls (`Stage.svelte`):** Added multi-touch pinch-to-zoom, two-finger touch pan, Shift+drag / right-click drag panning via `panOrbitTarget()`, `OrbitState.target` camera syncing across `babylon`, `three`, and the software renderer, and defensive `setPointerCapture` / `releasePointerCapture` guards.
+- **Docs & Metadata Accuracy:** Fixed `<RigidBody name="..." />` examples (`README.md` and `/docs`), aligned `/docs` and `/` subpath names (`svelte-brush/core`, `svelte-brush/kit`, etc.) and version display (`siteConfig.version`), clarified `<Compute>` vs `WebGPUComputeRunner`, and documented shadows, GLTF animations, and dev/CI test scripts.
+
 ## 0.3.0
 
 ### Features

@@ -7,8 +7,8 @@
 ## Why USSG?
 
 - **Renderer-Agnostic Scene Graph**: Write `<Stage>`, `<Group>`, `<Camera>`, `<Light>`, `<Mesh>`, `<RigidBody>`, `<Joint>`, `<Text>`, `<Asset>`, `<Compute>`, and `<Inspector>` once and swap between `babylonAdapter`, `pixiAdapter`, and `threeAdapter`.
-- **WebGPU-First + Automatic WebGL2 Fallback**: Handles asynchronous `navigator.gpu` / `WebGPUEngine` / `WebGPURenderer` initialization cleanly with reactive `sceneReady` guards, fallback snippets, and hardware `GPUComputePipeline` dispatch via `WebGPUComputeRunner`.
-- **Hybrid 2D HUD + 3D World**: Layer PixiJS v8 2D vector HUD panels as Pass 2 over a 3D Babylon or Three stage sharing the same `GPUDevice`, blocking 3D raycasts automatically behind 2D sprites.
+- **WebGPU-First + Automatic WebGL2 Fallback**: Handles asynchronous `navigator.gpu` / `WebGPUEngine` / `WebGPURenderer` initialization cleanly with reactive `sceneReady` guards, fallback snippets, `<Compute>` GPU-adaptive particle fields, and standalone `GPUComputePipeline` dispatch via `WebGPUComputeRunner`.
+- **Hybrid 2D HUD + 3D World**: Layer PixiJS v8 2D vector HUD panels (`<Layer overlay />`) as a transparent Pass-2 overlay canvas over a 3D Babylon or Three stage (with shared `GPUDevice` context awareness), blocking 3D raycasts automatically behind 2D sprites.
 - **Layer 1 Dynamic Proxies (`<Babylon.*>`, `<Pixi.*>`, `<Three.*>`)**: Solves the Babylon.js constructor scene injection problem automatically via `injectBabylonScene()`, plus real `ShaderMaterial`, `SceneLoader`/`GLTFLoader`, and `raycast` runtime hooks when peered engines are passed to `create*Adapter({ runtime })`.
 - **Runes-Driven RigidBody Physics (`PhysicsWorld`) + Pluggable WASM `PhysicsBackend`**: Built-in 2-substep solver for dynamic/kinematic/fixed rigid bodies, Box/Cylinder/Sphere narrowphase collisions, rotational inertia & Coulomb friction, multi-body `<Joint>` constraints (`distance`, `ball-socket`, `hinge`), Hookean spring tethers, Archimedes wave-tank buoyancy, and `physics.setBackend(...)` for external engines like Rapier or Havok.
 - **Zero-Leak HMR Disposal**: Deterministic `ResourceRegistry` tied to Svelte 5 `$effect` teardown disposes GPU handles without destroying the root canvas across HMR reloads.
@@ -39,6 +39,7 @@
 
 ```bash
 pnpm add svelte-brush
+# Or from GitHub Packages: pnpm add @funtionalfrost/svelte-brush
 # Optional native rendering engines (install only what you use):
 pnpm add -D @babylonjs/core pixi.js three
 ```
@@ -98,7 +99,6 @@ See [templates/sveltekit-starter/README.md](templates/sveltekit-starter/README.m
 	</Group>
 
 	<RigidBody
-		id="buoy-a"
 		name="Buoyant Sphere"
 		bodyType="dynamic"
 		collider="sphere"
@@ -106,14 +106,14 @@ See [templates/sveltekit-starter/README.md](templates/sveltekit-starter/README.m
 		restitution={0.88}
 		position={[-0.9, 0.8, 0]}
 	/>
-	<RigidBody
-		id="buoy-b"
-		name="Coupled Crate"
-		bodyType="dynamic"
-		collider="box"
-		position={[0.9, 1.0, 0]}
+	<RigidBody name="Coupled Crate" bodyType="dynamic" collider="box" position={[0.9, 1.0, 0]} />
+	<Joint
+		bodyA="Buoyant Sphere"
+		bodyB="Coupled Crate"
+		type="distance"
+		restLength={1.8}
+		stiffness={24}
 	/>
-	<Joint bodyA="buoy-a" bodyB="buoy-b" type="distance" restLength={1.8} stiffness={24} />
 
 	<Inspector />
 </Stage>
@@ -134,7 +134,7 @@ export const pixi = createPixiAdapter({ runtime: PIXI });
 export const three = createThreeAdapter({ runtime: THREE });
 ```
 
-Each adapter accepts an optional `runtime` module and automatically hooks `<Mesh shader={...} />`, `<Asset kind="gltf" />`, and `adapter.raycast()` into native `ShaderMaterial`, `SceneLoader` / `GLTFLoader`, and `scene.pick` / `Raycaster` calls when running in a live engine runtime. Custom WASM physics solvers (such as Rapier or Havok) can also be attached via `usePhysics().setBackend(backend)` (`PhysicsBackend`).
+Each adapter accepts an optional `runtime` module and automatically hooks `<Mesh shader={...} />`, `castShadow` / `receiveShadow` (`ShadowGenerator` / `shadowMap`), `<Asset kind="gltf" />` (`SceneLoader` / `GLTFLoader` with `AnimationGroup` / `AnimationMixer` playback plus `onload` / `onerror` callbacks), and `adapter.raycast()` into native engine calls when running in a live runtime. `<Stage>` and native Babylon/Three orbit cameras share `panOrbitTarget` for drag orbit, Shift/right-drag pan, scroll zoom, and multi-touch pinch-to-zoom / two-finger pan. Custom WASM physics solvers (such as Rapier or Havok) can also be attached via `usePhysics().setBackend(backend)` (`PhysicsBackend`).
 
 ### Static Showcase & SEO Routes (`yaxa-svelte`)
 
@@ -172,12 +172,16 @@ const { code, stats } = migrateThrelteCode(legacyThrelteSource);
 ## Development Scripts
 
 ```bash
-pnpm dev      # Start SvelteKit showcase studio
-pnpm check    # Run svelte-kit sync & svelte-check TypeScript validation
-pnpm lint     # Verify Prettier & ESLint rules
-pnpm test     # Run Vitest unit & integration test suite
-pnpm build    # Build static SvelteKit site (build/) and npm library (dist/)
-pnpm package  # Build only the npm package into dist/ via @sveltejs/package
+pnpm dev          # Start SvelteKit showcase studio
+pnpm check        # Run svelte-kit sync & svelte-check TypeScript validation
+pnpm lint         # Verify Prettier & ESLint rules
+pnpm test         # Run Vitest unit & integration test suite
+pnpm test:e2e     # Run Playwright browser E2E suite against preview build
+pnpm build        # Build static SvelteKit site (build/) and npm library (dist/)
+pnpm package      # Build only the npm package into dist/ via @sveltejs/package
+pnpm publint      # Verify package.json exports and dist/ bundle metadata
+pnpm test:pack    # Smoke-test packed tarball import/type resolution in a clean project
+pnpm test:starter # Verify templates/sveltekit-starter builds cleanly with packed package
 ```
 
 ## License

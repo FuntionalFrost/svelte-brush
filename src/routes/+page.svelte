@@ -339,7 +339,7 @@ ${closeScriptTag}
 	// --- 4-Phase Roadmap ---
 	const roadmapSteps: StepGuideItem[] = [
 		{
-			title: 'Phase 1 — @svelte-brush/core (Adapter & Runes Engine)',
+			title: 'Phase 1 — svelte-brush/core (Adapter & Runes Engine)',
 			badge: 'Implemented',
 			description:
 				'RenderAdapter contract, async WebGPU-safe StageController context, priority-ordered FrameScheduler (useTick, useSpring, useTransform), and zero-leak HMR ResourceRegistry.',
@@ -348,7 +348,7 @@ ${closeScriptTag}
 			language: 'typescript'
 		},
 		{
-			title: 'Phase 2 — @svelte-brush/babylon & @svelte-brush/pixi',
+			title: 'Phase 2 — svelte-brush/babylon & svelte-brush/pixi',
 			badge: 'Implemented',
 			description:
 				'Babylon.js 9.0+ WebGPUEngine adapter with automatic Svelte Context scene injection plus PixiJS v8.23+ hybrid 2D/@pixi/3d adapter with Pass-2 HUD pointer occlusion.',
@@ -357,7 +357,7 @@ ${closeScriptTag}
 			language: 'typescript'
 		},
 		{
-			title: 'Phase 3 — @svelte-brush/three & Threlte Migration Codemod',
+			title: 'Phase 3 — svelte-brush/three & Threlte Migration Codemod',
 			badge: 'Implemented',
 			description:
 				'Three.js WebGPURenderer + TSL compilation alongside a deterministic codemod converting <Canvas> and <T.*> components into cross-engine USSG primitives.',
@@ -365,7 +365,7 @@ ${closeScriptTag}
 			language: 'typescript'
 		},
 		{
-			title: 'Phase 4 — @svelte-brush/kit (SvelteKit 3 Asset & SSR Pipeline)',
+			title: 'Phase 4 — svelte-brush/kit (SvelteKit 3 Asset & SSR Pipeline)',
 			badge: 'Implemented',
 			description:
 				'Route-aware preloadSceneAssets() inside +page.ts load functions, reactive asset.progress runes surviving goto(), WebGPU capability detection, and SSR-safe scene serialization.',
@@ -1153,7 +1153,7 @@ ${closeScriptTag}
 					</tr>
 					<tr>
 						<td class="px-4 py-2.5 font-medium">Hybrid 2D HUD + 3D World</td>
-						<td class="px-4 py-2.5">Shared GPUDevice + 2D Pointer Block</td>
+						<td class="px-4 py-2.5">Shared GPUDevice / Overlay Canvas + 2D Pointer Block</td>
 						<td class="px-4 py-2.5 text-neutral-500">DOM overlay / separate canvas</td>
 						<td class="px-4 py-2.5 text-neutral-500">2D focused</td>
 					</tr>
@@ -1188,7 +1188,7 @@ ${closeScriptTag}
 			<Card variant="outline" padding="md">
 				<div class="mb-4 flex items-center justify-between">
 					<div>
-						<Badge size="xs" variant="soft" color="primary">@svelte-brush/kit</Badge>
+						<Badge size="xs" variant="soft" color="primary">svelte-brush/kit</Badge>
 						<h2 class="mt-1 text-xl font-bold">SvelteKit-Native Asset Pipeline</h2>
 					</div>
 					<Badge size="xs" color={assetStore.ready ? 'success' : 'info'} variant="soft">
