@@ -11,6 +11,7 @@
 		Group,
 		HOLOGRAM_SHADER,
 		Inspector,
+		InstancedMesh,
 		Joint,
 		Layer,
 		Light,
@@ -37,6 +38,7 @@
 	let loadingDetail = $state('Dynamically importing native WebGPU/WebGL2 runtime...');
 	let stageRef = $state<StageController | null>(null);
 	let lastHitText = $state('Click any mesh or HUD card inside the native canvas');
+	let dragOrbitPos = $state<[number, number, number]>([1.85, 1.25, 0.3]);
 
 	const engineTabs: { value: EngineChoice; label: string; badge: string }[] = [
 		{ value: 'three', label: 'Three.js (Live Native)', badge: 'r187' },
@@ -160,6 +162,11 @@ pnpm dev`;
 
 	function handleNodeClick(evt: USSGPointerEvent) {
 		lastHitText = `[${evt.layer.toUpperCase()}] ${evt.nodeName} (${evt.engine}) · dist=${evt.distance}m`;
+	}
+
+	function handleNodeDrag(evt: USSGPointerEvent) {
+		dragOrbitPos = [evt.point[0], evt.point[1], evt.point[2]];
+		lastHitText = `[DRAG] ${evt.nodeName} (${evt.engine}) → [${evt.point[0].toFixed(2)}, ${evt.point[1].toFixed(2)}, ${evt.point[2].toFixed(2)}]`;
 	}
 </script>
 
@@ -329,6 +336,27 @@ pnpm dev`;
 							type="distance"
 							restLength={2.3}
 							stiffness={12}
+						/>
+						<Mesh
+							name="Draggable Beacon"
+							geometry="sphere"
+							position={dragOrbitPos}
+							scale={0.34}
+							color="#facc15"
+							emissive="#ca8a04"
+							metalness={0.5}
+							roughness={0.2}
+							autoRotate={false}
+							ondrag={handleNodeDrag}
+						/>
+						<InstancedMesh
+							name="Instanced Ring"
+							geometry="box"
+							count={18}
+							position={[0, -0.95, 0]}
+							color="#38bdf8"
+							metalness={0.55}
+							roughness={0.28}
 						/>
 						<Mesh
 							name="Shadow Receiver Pedestal"

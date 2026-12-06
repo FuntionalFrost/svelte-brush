@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+### Features
+
+- **Official `svelte-brush/rapier` Subpath (`createRapierBackend`):** Added opt-in Rapier3D WASM `PhysicsBackend` integration (`./rapier` export with optional `@dimforge/rapier3d-compat` peer dependency), supporting dynamic/fixed/kinematic bodies, sphere/box/cylinder colliders, spherical & revolute impulse joints, `applyImpulseAll`, and clean teardown.
+- **Native `<InstancedMesh>` Primitive:** Added `<InstancedMesh>` backed by `THREE.InstancedMesh`, Babylon `thinInstanceSetBuffer`, Pixi `Graphics` batches, and Canvas2D batched projection, with optional `computeSource` linkage to `<Compute>`.
+- **Per-Mesh PBR Texture Maps:** Added `map`, `normalMap`, `roughnessMap`, `aoMap`, and `uvScale` props to `<Mesh>` and `<InstancedMesh>` with cached texture loading and root-level disposal across `three` and `babylon`.
+- **Node `ondrag` Interaction & Native `GPUDevice` Extraction:** Wired node-level `ondrag` pointer projection (`dragOrbitPoint`) in `<Stage>`, extracted native `GPUDevice` handles from `WebGPURenderer` / `WebGPUEngine` / Pixi `WebGPURenderer`, and added async non-blocking staging readback (`getComputePositions`) to `WebGPUComputeRunner`.
+- **Live `/demos` & E2E Coverage:** Added `<InstancedMesh>` and draggable `ondrag` beacon demos to `/demos` and verified them in Playwright E2E tests.
+
 ## 0.3.1
 
 ### Added & Fixed

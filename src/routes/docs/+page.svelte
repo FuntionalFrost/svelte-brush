@@ -77,6 +77,10 @@ export const load: PageLoad = async ({ fetch }) => {
 		{
 			pkg: 'svelte-brush/kit',
 			desc: 'preloadSceneAssets(), createAssetStore(), parseAssetPayload(), detectWebGPUCapability(), serializeSceneForSSR().'
+		},
+		{
+			pkg: 'svelte-brush/rapier',
+			desc: 'Optional Rapier3D WASM PhysicsBackend wrapper: createRapierBackend() for usePhysics().setBackend(...).'
 		}
 	];
 
@@ -89,11 +93,11 @@ export const load: PageLoad = async ({ fetch }) => {
 				'Manages async WebGPU/WebGL2 init, ResizeObserver, offscreen auto-pause, PhysicsWorld stepping, single-pointer orbit, Shift/right-drag pan, and multi-touch pinch-zoom + two-finger pan.'
 		},
 		{
-			name: '<Mesh>, <Group> & <Light>',
+			name: '<Mesh>, <InstancedMesh>, <Group> & <Light>',
 			props:
-				'geometry, position, rotation, scale, shader, autoRotate, castShadow, receiveShadow, shadowMapSize',
+				'geometry, count, instances, computeSource, map, normalMap, roughnessMap, aoMap, uvScale, shader, castShadow, receiveShadow, ondrag',
 			notes:
-				'Cross-engine hierarchical 3D transforms, directional/point shadow maps (ShadowGenerator / shadowMap), and deterministic HMR ResourceRegistry disposal.'
+				'Cross-engine hierarchical 3D transforms, PBR texture maps, native InstancedMesh / thinInstance batches, directional/point shadows, and node-level ondrag interaction.'
 		},
 		{
 			name: '<RigidBody>',
@@ -127,7 +131,7 @@ export const load: PageLoad = async ({ fetch }) => {
 			props:
 				'mode ("galaxy" | "boids" | "vortex" | "wave"), particles, workgroups, wgsl, bind:open',
 			notes:
-				'Animated particle fields across Babylon (instanced), Three (Points), and Pixi (Graphics), paired with standalone WebGPUComputeRunner utilities and live Inspector.'
+				'Executes WebGPUComputeRunner WGSL passes with async staging readback (`getComputePositions`) and live `GPUDevice` extraction across Babylon, Three, and Pixi alongside the Inspector.'
 		}
 	];
 
@@ -157,8 +161,8 @@ export const load: PageLoad = async ({ fetch }) => {
 			desc: 'Adapts particle & workgroup counts dynamically across WebGPU and WebGL2 fallback.'
 		},
 		{
-			name: 'panOrbitTarget(orbit, dx, dy)',
-			desc: 'Camera-basis screen-space pan helper shared across Stage mouse Shift/right-drag, two-finger touch pan, and native Babylon/Three adapters.'
+			name: 'panOrbitTarget / dragOrbitPoint',
+			desc: 'Shared camera-basis helpers for Stage Shift/right-drag pan, two-finger touch pan, and 3D node `ondrag` screen-to-world projection.'
 		}
 	];
 </script>

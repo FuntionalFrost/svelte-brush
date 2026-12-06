@@ -1,5 +1,8 @@
 export interface GpuBufferLike {
 	destroy?: () => void;
+	mapAsync?: (mode: number) => Promise<void>;
+	getMappedRange?: () => ArrayBuffer;
+	unmap?: () => void;
 }
 
 export interface GpuShaderModuleLike {
@@ -23,6 +26,13 @@ export interface GpuComputePassLike {
 
 export interface GpuCommandEncoderLike {
 	beginComputePass: (descriptor?: { label?: string }) => GpuComputePassLike;
+	copyBufferToBuffer?: (
+		source: GpuBufferLike,
+		sourceOffset: number,
+		destination: GpuBufferLike,
+		destinationOffset: number,
+		size: number
+	) => void;
 	finish: () => unknown;
 }
 
@@ -54,12 +64,46 @@ interface CachedPipelineState {
 	pipeline: GpuComputePipelineLike;
 	particleBuffer?: GpuBufferLike;
 	uniformBuffer?: GpuBufferLike;
+	stagingBuffer?: GpuBufferLike;
 	bindGroup?: unknown;
+	readbackPending?: boolean;
+	cpuMirror?: Float32Array;
 }
 
-const GPU_BUFFER_USAGE_STORAGE = 0x0080;
-const GPU_BUFFER_USAGE_UNIFORM = 0x0040;
+const GPU_BUFFER_USAGE_MAP_READ = 0x0001;
+const GPU_BUFFER_USAGE_COPY_SRC = 0x0004;
 const GPU_BUFFER_USAGE_COPY_DST = 0x0008;
+const GPU_BUFFER_USAGE_UNIFORM = 0x0040;
+const GPU_BUFFER_USAGE_STORAGE = 0x0080;
+const GPU_MAP_MODE_READ = 0x0001;
+
+const COMPUTE_POSITIONS_MIRROR = new Map<string, Float32Array>();
+
+/**
+ * Returns the latest hardware-simulated XYZ positions (`length = count * 3`) mirrored from
+ * `WebGPUComputeRunner` for a given compute node ID, or `null` when unavailable.
+ */
+export function getComputePositions(nodeId: string): Float32Array | null {
+	return COMPUTE_POSITIONS_MIRROR.get(nodeId) ?? null;
+}
+
+function createInitialParticleData(particles: number): Float32Array {
+	const data = new Float32Array(particles * 8);
+	for (let i = 0; i < particles; i++) {
+		const angle = (i / Math.max(1, particles)) * Math.PI * 6;
+		const rad = 1.15 + (i % 40) * 0.045;
+		const base = i * 8;
+		data[base] = Math.cos(angle) * rad;
+		data[base + 1] = ((i % 15) - 7) * 0.08;
+		data[base + 2] = Math.sin(angle) * rad;
+		data[base + 3] = 1;
+		data[base + 4] = -Math.sin(angle) * 0.85;
+		data[base + 5] = 0;
+		data[base + 6] = Math.cos(angle) * 0.85;
+		data[base + 7] = 1;
+	}
+	return data;
+}
 
 /**
  * Type guard checking whether `device` exposes a real WebGPU `GPUDevice` command interface.
@@ -120,13 +164,17 @@ export class WebGPUComputeRunner {
 					const particleBuffer = device.createBuffer?.({
 						label: `ussg-particles-${nodeId}`,
 						size: byteSize,
-						usage: GPU_BUFFER_USAGE_STORAGE | GPU_BUFFER_USAGE_COPY_DST
+						usage: GPU_BUFFER_USAGE_STORAGE | GPU_BUFFER_USAGE_COPY_DST | GPU_BUFFER_USAGE_COPY_SRC
 					});
 					const uniformBuffer = device.createBuffer?.({
 						label: `ussg-uniforms-${nodeId}`,
 						size: 16,
 						usage: GPU_BUFFER_USAGE_UNIFORM | GPU_BUFFER_USAGE_COPY_DST
 					});
+
+					if (particleBuffer && device.queue.writeBuffer) {
+						device.queue.writeBuffer(particleBuffer, 0, createInitialParticleData(particles));
+					}
 
 					let bindGroup: unknown;
 					let valid = true;
@@ -195,7 +243,63 @@ export class WebGPUComputeRunner {
 			}
 			pass.dispatchWorkgroups(Math.max(1, workgroups));
 			pass.end();
+
+			const byteSize = Math.max(64, particles * 32);
+			const canStageReadback =
+				!cached.readbackPending &&
+				cached.particleBuffer &&
+				typeof encoder.copyBufferToBuffer === 'function' &&
+				typeof device.createBuffer === 'function';
+
+			if (canStageReadback && cached.particleBuffer) {
+				if (!cached.stagingBuffer) {
+					const st = device.createBuffer?.({
+						label: `ussg-staging-${nodeId}`,
+						size: byteSize,
+						usage: GPU_BUFFER_USAGE_MAP_READ | GPU_BUFFER_USAGE_COPY_DST
+					});
+					if (st && typeof st.mapAsync === 'function') {
+						cached.stagingBuffer = st;
+					} else {
+						st?.destroy?.();
+					}
+				}
+				if (cached.stagingBuffer) {
+					encoder.copyBufferToBuffer?.(cached.particleBuffer, 0, cached.stagingBuffer, 0, byteSize);
+				}
+			}
+
 			device.queue.submit([encoder.finish()]);
+
+			const staging = cached.stagingBuffer;
+			const mapAsyncFn = staging?.mapAsync;
+			if (!cached.readbackPending && staging && typeof mapAsyncFn === 'function') {
+				const targetState = cached;
+				targetState.readbackPending = true;
+				void mapAsyncFn
+					.call(staging, GPU_MAP_MODE_READ)
+					.then(() => {
+						const mapped = staging.getMappedRange?.();
+						if (mapped) {
+							const view = new Float32Array(mapped);
+							const count = Math.min(targetState.particles, Math.floor(view.length / 8));
+							if (!targetState.cpuMirror || targetState.cpuMirror.length !== count * 3) {
+								targetState.cpuMirror = new Float32Array(count * 3);
+							}
+							for (let i = 0; i < count; i++) {
+								targetState.cpuMirror[i * 3] = view[i * 8];
+								targetState.cpuMirror[i * 3 + 1] = view[i * 8 + 1];
+								targetState.cpuMirror[i * 3 + 2] = view[i * 8 + 2];
+							}
+							COMPUTE_POSITIONS_MIRROR.set(nodeId, targetState.cpuMirror);
+						}
+						staging.unmap?.();
+					})
+					.catch(() => undefined)
+					.finally(() => {
+						targetState.readbackPending = false;
+					});
+			}
 
 			this.dispatchCount += 1;
 			return true;
@@ -204,11 +308,27 @@ export class WebGPUComputeRunner {
 		}
 	}
 
+	getNodeBufferState(nodeId: string): {
+		particleBuffer?: GpuBufferLike;
+		particles: number;
+		cpuMirror?: Float32Array;
+	} | null {
+		const state = this.pipelines.get(nodeId);
+		if (!state) return null;
+		return {
+			particleBuffer: state.particleBuffer,
+			particles: state.particles,
+			cpuMirror: state.cpuMirror
+		};
+	}
+
 	disposeNode(nodeId: string): void {
 		const cached = this.pipelines.get(nodeId);
 		if (!cached) return;
 		cached.particleBuffer?.destroy?.();
 		cached.uniformBuffer?.destroy?.();
+		cached.stagingBuffer?.destroy?.();
+		COMPUTE_POSITIONS_MIRROR.delete(nodeId);
 		this.pipelines.delete(nodeId);
 	}
 

@@ -1,3 +1,5 @@
+import { getComputePositions, isHardwareGpuDevice } from '../core/compute-gpu.js';
+import { resolveInstanceTransforms } from '../core/renderer-engine.js';
 import type {
 	AdapterRootHandle,
 	RenderAdapter,
@@ -193,10 +195,15 @@ await app.init({
 						height: canvas.clientHeight || 480,
 						gpuDevice: sharedGpuDevice
 					});
+					const extractedDevice = (app as { renderer?: { gpu?: { device?: unknown } } }).renderer
+						?.gpu?.device;
 					return {
 						nativeEngine: app,
 						nativeScene: app.stage ?? { addChild: () => undefined },
-						resolvedBackend
+						resolvedBackend,
+						sharedGpuDevice: isHardwareGpuDevice(extractedDevice)
+							? extractedDevice
+							: sharedGpuDevice
 					};
 				} catch {
 					// Fall back to unified canvas handle
@@ -279,7 +286,10 @@ await app.init({
 					} else if (rt.Sprite) {
 						obj = new rt.Sprite();
 					}
-				} else if (descriptor.type === 'compute' && rt.Graphics) {
+				} else if (
+					(descriptor.type === 'compute' || descriptor.type === 'instanced') &&
+					rt.Graphics
+				) {
 					obj = new rt.Graphics();
 				} else if (rt.Graphics && (descriptor.type === 'mesh' || descriptor.type === 'rigidbody')) {
 					const g = new rt.Graphics();
@@ -389,17 +399,48 @@ await app.init({
 					g.y = height * 0.52 - pos[1] * 75;
 				}
 
+				if (n.type === 'instanced' && n.nativeHandle && 'circle' in (n.nativeHandle as object)) {
+					const g = n.nativeHandle as PixiGraphicsLike;
+					const items = resolveInstanceTransforms(n, nodes, elapsed, 256);
+					g.clear?.();
+					for (const item of items) {
+						const px =
+							width * 0.5 +
+							(item.position[0] * Math.cos(orbit.yaw) - item.position[2] * Math.sin(orbit.yaw)) *
+								75;
+						const py = height * 0.52 - item.position[1] * 75;
+						g.circle?.(px, py, 6)?.fill?.({
+							color: item.color ?? n.props.color ?? '#38bdf8',
+							alpha: 0.85
+						});
+					}
+				}
+
 				if (n.type === 'compute' && n.nativeHandle && 'circle' in (n.nativeHandle as object)) {
 					const g = n.nativeHandle as PixiGraphicsLike;
 					const count = Math.min(180, n.props.particles ?? 120);
 					computeParticles += count;
+					const gpuPositions = getComputePositions(n.id);
 					g.clear?.();
-					for (let i = 0; i < count; i++) {
-						const angle = (i / count) * Math.PI * 4 + elapsed * (0.4 + (i % 5) * 0.08);
-						const rad = 45 + (i % 45) * 3.2;
-						const px = width * 0.5 + Math.cos(angle) * rad;
-						const py = height * 0.5 + Math.sin(angle) * rad * 0.55;
-						g.circle?.(px, py, 2.2)?.fill?.({ color: n.props.color ?? '#22d3ee', alpha: 0.72 });
+					if (gpuPositions && gpuPositions.length >= 3) {
+						const gpuCount = Math.floor(gpuPositions.length / 3);
+						for (let i = 0; i < count; i++) {
+							const src = (i % gpuCount) * 3;
+							const gx = gpuPositions[src];
+							const gy = gpuPositions[src + 1];
+							const gz = gpuPositions[src + 2];
+							const px = width * 0.5 + (gx * Math.cos(orbit.yaw) - gz * Math.sin(orbit.yaw)) * 75;
+							const py = height * 0.52 - gy * 75;
+							g.circle?.(px, py, 2.2)?.fill?.({ color: n.props.color ?? '#22d3ee', alpha: 0.72 });
+						}
+					} else {
+						for (let i = 0; i < count; i++) {
+							const angle = (i / count) * Math.PI * 4 + elapsed * (0.4 + (i % 5) * 0.08);
+							const rad = 45 + (i % 45) * 3.2;
+							const px = width * 0.5 + Math.cos(angle) * rad;
+							const py = height * 0.5 + Math.sin(angle) * rad * 0.55;
+							g.circle?.(px, py, 2.2)?.fill?.({ color: n.props.color ?? '#22d3ee', alpha: 0.72 });
+						}
 					}
 				}
 

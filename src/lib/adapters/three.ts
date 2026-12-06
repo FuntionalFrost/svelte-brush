@@ -1,3 +1,5 @@
+import { getComputePositions, isHardwareGpuDevice } from '../core/compute-gpu.js';
+import { resolveInstanceTransforms, writeMatrix4ColumnMajor } from '../core/renderer-engine.js';
 import type {
 	AdapterRootHandle,
 	RenderAdapter,
@@ -27,6 +29,10 @@ export interface ThreeMaterialLike {
 	metalness?: number;
 	roughness?: number;
 	map?: unknown;
+	normalMap?: unknown;
+	roughnessMap?: unknown;
+	aoMap?: unknown;
+	needsUpdate?: boolean;
 	uniforms?: Record<string, { value: unknown }>;
 	dispose?: () => void;
 }
@@ -47,6 +53,19 @@ export interface ThreeRuntimeNamespace {
 	};
 	Scene?: new () => ThreeSceneLike;
 	Mesh?: new (geometry: unknown, material: unknown) => object;
+	InstancedMesh?: new (
+		geometry: unknown,
+		material: unknown,
+		count: number
+	) => {
+		count: number;
+		instanceMatrix?: { needsUpdate?: boolean };
+		setMatrixAt?: (index: number, matrix: unknown) => void;
+		setColorAt?: (index: number, color: object) => void;
+		dispose?: () => void;
+	};
+	Matrix4?: new () => { fromArray?: (array: Float32Array | number[]) => unknown };
+	RepeatWrapping?: number;
 	Group?: new () => { add?: (obj: unknown) => void; remove?: (obj: unknown) => void };
 	PerspectiveCamera?: new (
 		fov: number,
@@ -168,6 +187,128 @@ function resolveThreeRuntime(explicit?: ThreeRuntimeNamespace): ThreeRuntimeName
 	return g.THREE;
 }
 
+const THREE_TEXTURE_CACHE = new WeakMap<AdapterRootHandle, Map<string, { dispose?: () => void }>>();
+
+function getThreeTextureCache(root: AdapterRootHandle): Map<string, { dispose?: () => void }> {
+	let cache = THREE_TEXTURE_CACHE.get(root);
+	if (!cache) {
+		cache = new Map();
+		THREE_TEXTURE_CACHE.set(root, cache);
+	}
+	return cache;
+}
+
+function loadThreeTexture(
+	rt: ThreeRuntimeNamespace,
+	root: AdapterRootHandle,
+	url: string,
+	uvScale?: [number, number]
+): Promise<unknown> | null {
+	if (!rt.TextureLoader) return null;
+	const u = uvScale?.[0] ?? 1;
+	const v = uvScale?.[1] ?? 1;
+	const key = `${url}|${u},${v}`;
+	const cache = getThreeTextureCache(root);
+	const cached = cache.get(key);
+	if (cached) return Promise.resolve(cached);
+
+	const loader = new rt.TextureLoader();
+	const promise = loader.loadAsync?.(url);
+	if (!promise) return null;
+	return promise.then((tex) => {
+		if (tex && typeof tex === 'object') {
+			const texObj = tex as {
+				repeat?: { set?: (x: number, y: number) => void };
+				wrapS?: number;
+				wrapT?: number;
+				needsUpdate?: boolean;
+				dispose?: () => void;
+			};
+			if ((u !== 1 || v !== 1) && texObj.repeat?.set) {
+				if (rt.RepeatWrapping !== undefined) {
+					texObj.wrapS = rt.RepeatWrapping;
+					texObj.wrapT = rt.RepeatWrapping;
+				}
+				texObj.repeat.set(u, v);
+				texObj.needsUpdate = true;
+			}
+			cache.set(key, texObj);
+		}
+		return tex;
+	});
+}
+
+function applyThreePbrMaps(
+	rt: ThreeRuntimeNamespace | undefined,
+	root: AdapterRootHandle,
+	mat: ThreeMaterialLike | undefined,
+	props: SceneNodeDescriptor['props']
+): void {
+	if (!rt?.TextureLoader || !mat) return;
+	const slots: Array<
+		[
+			keyof Pick<SceneNodeDescriptor['props'], 'map' | 'normalMap' | 'roughnessMap' | 'aoMap'>,
+			string | undefined
+		]
+	> = [
+		['map', props.map],
+		['normalMap', props.normalMap],
+		['roughnessMap', props.roughnessMap],
+		['aoMap', props.aoMap]
+	];
+	for (const [slot, url] of slots) {
+		if (!url) continue;
+		const loaded = loadThreeTexture(rt, root, url, props.uvScale);
+		if (!loaded) continue;
+		void loaded
+			.then((tex) => {
+				if (tex) {
+					mat[slot] = tex;
+					mat.needsUpdate = true;
+				}
+			})
+			.catch((err) => {
+				props.onerror?.(err instanceof Error ? err : new Error(String(err)));
+			});
+	}
+}
+
+function syncThreeInstancedMatrices(
+	rt: ThreeRuntimeNamespace | undefined,
+	descriptor: SceneNodeDescriptor,
+	allNodes: SceneNodeDescriptor[],
+	elapsed: number
+): number {
+	const instMesh = descriptor.nativeHandle as
+		| {
+				count?: number;
+				instanceMatrix?: { needsUpdate?: boolean };
+				setMatrixAt?: (index: number, matrix: unknown) => void;
+				setColorAt?: (index: number, color: object) => void;
+		  }
+		| undefined;
+	if (!instMesh?.setMatrixAt || !rt?.Matrix4) return 0;
+
+	const maxCount = Math.max(1, instMesh.count ?? descriptor.props.instanceCount ?? 64);
+	const items = resolveInstanceTransforms(descriptor, allNodes, elapsed, maxCount);
+	const mat = new rt.Matrix4();
+	const scratch = new Float32Array(16);
+
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i];
+		writeMatrix4ColumnMajor(scratch, 0, item.position, item.rotation, item.scale ?? 0.25);
+		const m = mat.fromArray ? mat.fromArray(scratch) : mat;
+		instMesh.setMatrixAt(i, m);
+		if (item.color && instMesh.setColorAt && rt.Color) {
+			instMesh.setColorAt(i, new rt.Color(item.color));
+		}
+	}
+	if (instMesh.instanceMatrix) {
+		instMesh.instanceMatrix.needsUpdate = true;
+	}
+	return items.length;
+}
+
 function applyThreeTransform(handle: unknown, props: SceneNodeDescriptor['props']): void {
 	if (!handle || typeof handle !== 'object') return;
 	const obj = handle as {
@@ -232,7 +373,12 @@ const scene = new THREE.Scene();`,
 					let resolvedBackend: ResolvedBackend = backend;
 					if (backend === 'webgpu' && rt.WebGPURenderer) {
 						try {
-							const renderer = new rt.WebGPURenderer({ canvas, antialias, forceWebGL: false });
+							const renderer = new rt.WebGPURenderer({
+								canvas,
+								antialias,
+								forceWebGL: false,
+								...(isHardwareGpuDevice(sharedGpuDevice) ? { device: sharedGpuDevice } : {})
+							});
 							await renderer.init?.();
 							nativeEngine = renderer;
 							resolvedBackend = 'webgpu';
@@ -266,7 +412,14 @@ const scene = new THREE.Scene();`,
 					if (rt.Color) {
 						nativeScene.background = new rt.Color('#060a14');
 					}
-					return { nativeEngine, nativeScene, resolvedBackend };
+					const extractedDevice = (nativeEngine as { backend?: { device?: unknown } } | undefined)
+						?.backend?.device;
+					return {
+						nativeEngine,
+						nativeScene,
+						resolvedBackend,
+						sharedGpuDevice: extractedDevice ?? sharedGpuDevice
+					};
 				} catch {
 					// Fall back to software projection metadata handle
 				}
@@ -298,8 +451,9 @@ const scene = new THREE.Scene();`,
 				if (
 					(descriptor.type === 'mesh' ||
 						descriptor.type === 'rigidbody' ||
-						descriptor.type === 'asset') &&
-					rt.Mesh &&
+						descriptor.type === 'asset' ||
+						descriptor.type === 'instanced') &&
+					(rt.Mesh || rt.InstancedMesh) &&
 					(rt.MeshPhysicalMaterial || rt.MeshStandardMaterial || rt.ShaderMaterial)
 				) {
 					const geomMap: Record<string, (new () => { dispose?: () => void }) | undefined> = {
@@ -343,9 +497,24 @@ const scene = new THREE.Scene();`,
 							});
 						}
 					}
-					obj = new rt.Mesh(geom, mat);
-					(obj as Record<string, unknown>).castShadow = descriptor.props.castShadow ?? true;
-					(obj as Record<string, unknown>).receiveShadow = descriptor.props.receiveShadow ?? true;
+					applyThreePbrMaps(rt, root, mat, descriptor.props);
+
+					if (descriptor.type === 'instanced' && rt.InstancedMesh) {
+						const count = Math.max(
+							1,
+							descriptor.props.instances?.length ?? descriptor.props.instanceCount ?? 64
+						);
+						const inst = new rt.InstancedMesh(geom, mat, count);
+						obj = inst;
+						descriptor.nativeHandle = inst;
+						syncThreeInstancedMatrices(rt, descriptor, [descriptor], 0);
+					} else if (rt.Mesh) {
+						obj = new rt.Mesh(geom, mat);
+					}
+					if (obj) {
+						(obj as Record<string, unknown>).castShadow = descriptor.props.castShadow ?? true;
+						(obj as Record<string, unknown>).receiveShadow = descriptor.props.receiveShadow ?? true;
+					}
 
 					if (descriptor.type === 'asset' && descriptor.props.assetUrl) {
 						if (descriptor.props.assetKind === 'gltf' && rt.GLTFLoader) {
@@ -558,7 +727,8 @@ const scene = new THREE.Scene();`,
 			parentObj.remove?.(childHandle);
 		},
 
-		onUpdateProp(_root, node) {
+		onUpdateProp(root, node, key) {
+			const rt = resolveThreeRuntime(options.runtime);
 			if (node.nativeHandle) {
 				applyThreeTransform(node.nativeHandle, node.props);
 				const mat = (node.nativeHandle as { material?: ThreeMaterialLike }).material;
@@ -572,7 +742,33 @@ const scene = new THREE.Scene();`,
 					}
 					if (node.props.metalness !== undefined) mat.metalness = node.props.metalness;
 					if (node.props.roughness !== undefined) mat.roughness = node.props.roughness;
+					if (
+						key === 'map' ||
+						key === 'normalMap' ||
+						key === 'roughnessMap' ||
+						key === 'aoMap' ||
+						key === 'uvScale'
+					) {
+						applyThreePbrMaps(rt, root, mat, node.props);
+					}
 				}
+				if (
+					node.type === 'instanced' &&
+					(key === 'instances' || key === 'instanceCount' || key === 'computeSource')
+				) {
+					syncThreeInstancedMatrices(rt, node, [node], 0);
+				}
+			}
+		},
+
+		onDestroyRoot(root) {
+			const cache = THREE_TEXTURE_CACHE.get(root);
+			if (cache) {
+				for (const tex of cache.values()) {
+					tex.dispose?.();
+				}
+				cache.clear();
+				THREE_TEXTURE_CACHE.delete(root);
 			}
 		},
 
@@ -640,6 +836,10 @@ const scene = new THREE.Scene();`,
 						mat.uniforms.uTime.value = elapsed;
 					}
 
+					if (n.type === 'instanced') {
+						syncThreeInstancedMatrices(resolveThreeRuntime(options.runtime), n, nodes, elapsed);
+					}
+
 					if (n.type === 'compute') {
 						const ptsObj = n.nativeHandle as {
 							geometry?: {
@@ -654,20 +854,31 @@ const scene = new THREE.Scene();`,
 							const arr = posAttr.array;
 							const count = Math.floor(arr.length / 3);
 							computeParticles += count;
-							const speedMul = n.props.speed ?? 1;
-							const mode = n.props.computeMode ?? 'galaxy';
-							for (let i = 0; i < count; i++) {
-								const t = elapsed * 0.45 * speedMul + i * 0.14;
-								const rad = 1.15 + (i % 35) * 0.055;
-								if (mode === 'wave') {
-									arr[i * 3 + 1] = Math.sin(arr[i * 3] * 1.6 + elapsed * 2.2) * 0.45;
-								} else if (mode === 'vortex') {
-									arr[i * 3] = Math.cos(t * 1.4) * rad;
-									arr[i * 3 + 2] = Math.sin(t * 1.4) * rad;
-									arr[i * 3 + 1] = Math.sin(t * 2.1) * 0.65;
-								} else {
-									arr[i * 3] = Math.cos(t) * rad;
-									arr[i * 3 + 2] = Math.sin(t) * rad;
+							const gpuPositions = getComputePositions(n.id);
+							if (gpuPositions && gpuPositions.length >= 3) {
+								const gpuCount = Math.floor(gpuPositions.length / 3);
+								for (let i = 0; i < count; i++) {
+									const srcIdx = (i % gpuCount) * 3;
+									arr[i * 3] = gpuPositions[srcIdx];
+									arr[i * 3 + 1] = gpuPositions[srcIdx + 1];
+									arr[i * 3 + 2] = gpuPositions[srcIdx + 2];
+								}
+							} else {
+								const speedMul = n.props.speed ?? 1;
+								const mode = n.props.computeMode ?? 'galaxy';
+								for (let i = 0; i < count; i++) {
+									const t = elapsed * 0.45 * speedMul + i * 0.14;
+									const rad = 1.15 + (i % 35) * 0.055;
+									if (mode === 'wave') {
+										arr[i * 3 + 1] = Math.sin(arr[i * 3] * 1.6 + elapsed * 2.2) * 0.45;
+									} else if (mode === 'vortex') {
+										arr[i * 3] = Math.cos(t * 1.4) * rad;
+										arr[i * 3 + 2] = Math.sin(t * 1.4) * rad;
+										arr[i * 3 + 1] = Math.sin(t * 2.1) * 0.65;
+									} else {
+										arr[i * 3] = Math.cos(t) * rad;
+										arr[i * 3 + 2] = Math.sin(t) * rad;
+									}
 								}
 							}
 							posAttr.needsUpdate = true;

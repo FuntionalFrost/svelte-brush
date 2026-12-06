@@ -70,6 +70,11 @@
 			"types": "./dist/kit/index.svelte.d.ts",
 			"svelte": "./dist/kit/index.svelte.js",
 			"default": "./dist/kit/index.svelte.js"
+		},
+		"./rapier": {
+			"types": "./dist/rapier/index.d.ts",
+			"svelte": "./dist/rapier/index.js",
+			"default": "./dist/rapier/index.js"
 		}
 	},
 	"imports": {
@@ -96,12 +101,16 @@
 	},
 	"peerDependencies": {
 		"@babylonjs/core": ">=9.0.0",
+		"@dimforge/rapier3d-compat": ">=0.14.0",
 		"pixi.js": ">=8.23.0",
 		"svelte": "^5.0.0",
 		"three": ">=0.175.0"
 	},
 	"peerDependenciesMeta": {
 		"@babylonjs/core": {
+			"optional": true
+		},
+		"@dimforge/rapier3d-compat": {
 			"optional": true
 		},
 		"pixi.js": {

@@ -1,3 +1,5 @@
+import { getComputePositions } from '../core/compute-gpu.js';
+import { resolveInstanceTransforms, writeMatrix4ColumnMajor } from '../core/renderer-engine.js';
 import type {
 	AdapterRootHandle,
 	RenderAdapter,
@@ -225,6 +227,128 @@ function resolveBabylonRuntime(
 	return g.BABYLON;
 }
 
+const BABYLON_TEXTURE_CACHE = new WeakMap<
+	AdapterRootHandle,
+	Map<string, { dispose?: () => void }>
+>();
+
+function getBabylonTextureCache(root: AdapterRootHandle): Map<string, { dispose?: () => void }> {
+	let cache = BABYLON_TEXTURE_CACHE.get(root);
+	if (!cache) {
+		cache = new Map();
+		BABYLON_TEXTURE_CACHE.set(root, cache);
+	}
+	return cache;
+}
+
+function getBabylonTexture(
+	rt: BabylonRuntimeNamespace,
+	root: AdapterRootHandle,
+	url: string,
+	uvScale?: [number, number]
+): object | undefined {
+	if (!rt.Texture || !root.nativeScene) return undefined;
+	const u = uvScale?.[0] ?? 1;
+	const v = uvScale?.[1] ?? 1;
+	const key = `${url}|${u},${v}`;
+	const cache = getBabylonTextureCache(root);
+	const cached = cache.get(key);
+	if (cached) return cached;
+
+	const tex = new rt.Texture(url, root.nativeScene) as {
+		uScale?: number;
+		vScale?: number;
+		dispose?: () => void;
+	};
+	if (u !== 1) tex.uScale = u;
+	if (v !== 1) tex.vScale = v;
+	cache.set(key, tex);
+	return tex;
+}
+
+function applyBabylonPbrMaps(
+	rt: BabylonRuntimeNamespace | undefined,
+	root: AdapterRootHandle,
+	mat: Record<string, unknown>,
+	props: SceneNodeDescriptor['props']
+): void {
+	if (!rt?.Texture) return;
+	const isPbr =
+		'albedoColor' in mat || 'metallic' in mat || 'useRoughnessFromMetallicTextureGreen' in mat;
+	if (props.map) {
+		const tex = getBabylonTexture(rt, root, props.map, props.uvScale);
+		if (tex) {
+			if (isPbr) {
+				mat.albedoTexture = tex;
+			} else {
+				mat.diffuseTexture = tex;
+			}
+		}
+	}
+	if (props.normalMap) {
+		const tex = getBabylonTexture(rt, root, props.normalMap, props.uvScale);
+		if (tex) mat.bumpTexture = tex;
+	}
+	if (props.roughnessMap) {
+		const tex = getBabylonTexture(rt, root, props.roughnessMap, props.uvScale);
+		if (tex) {
+			if (isPbr) {
+				mat.metallicTexture = tex;
+				mat.useRoughnessFromMetallicTextureAlpha = false;
+				mat.useRoughnessFromMetallicTextureGreen = true;
+			} else {
+				mat.specularTexture = tex;
+			}
+		}
+	}
+	if (props.aoMap) {
+		const tex = getBabylonTexture(rt, root, props.aoMap, props.uvScale);
+		if (tex) mat.ambientTexture = tex;
+	}
+}
+
+function syncBabylonThinInstances(
+	descriptor: SceneNodeDescriptor,
+	allNodes: SceneNodeDescriptor[],
+	elapsed: number
+): void {
+	const meshObj = descriptor.nativeHandle as
+		| {
+				thinInstanceSetBuffer?: (
+					kind: string,
+					buffer: Float32Array | null,
+					stride?: number,
+					staticBuffer?: boolean
+				) => void;
+				thinInstanceBufferUpdated?: (kind: string) => void;
+				__ussgThinBuffer?: Float32Array;
+		  }
+		| undefined;
+	if (!meshObj || typeof meshObj.thinInstanceSetBuffer !== 'function') return;
+
+	const maxCount = Math.max(
+		1,
+		descriptor.props.instances?.length ?? descriptor.props.instanceCount ?? 64
+	);
+	const items = resolveInstanceTransforms(descriptor, allNodes, elapsed, maxCount);
+	const neededLen = items.length * 16;
+	let buf = meshObj.__ussgThinBuffer;
+	const isFirst = !buf || buf.length !== neededLen;
+	if (isFirst) {
+		buf = new Float32Array(neededLen);
+		meshObj.__ussgThinBuffer = buf;
+	}
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i];
+		writeMatrix4ColumnMajor(buf!, i * 16, item.position, item.rotation, item.scale ?? 0.25);
+	}
+	if (isFirst) {
+		meshObj.thinInstanceSetBuffer('matrix', buf!, 16, false);
+	} else {
+		meshObj.thinInstanceBufferUpdated?.('matrix');
+	}
+}
+
 function assignVec3(target: unknown, value: Vec3): void {
 	if (!target || typeof target !== 'object') return;
 	const rec = target as {
@@ -267,7 +391,8 @@ function applyBabylonTransform(handle: unknown, props: SceneNodeDescriptor['prop
 function updateBabylonMaterialProps(
 	handle: unknown,
 	props: SceneNodeDescriptor['props'],
-	rt?: BabylonRuntimeNamespace
+	rt?: BabylonRuntimeNamespace,
+	root?: AdapterRootHandle
 ): void {
 	if (!handle || typeof handle !== 'object') return;
 	const mat = (handle as { material?: Record<string, unknown> }).material;
@@ -292,6 +417,9 @@ function updateBabylonMaterialProps(
 	}
 	if (props.roughness !== undefined && 'roughness' in mat) {
 		mat.roughness = props.roughness;
+	}
+	if (root) {
+		applyBabylonPbrMaps(rt, root, mat, props);
 	}
 }
 
@@ -364,7 +492,13 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 					if (rt.Color4) {
 						nativeScene.clearColor = new rt.Color4(0.024, 0.039, 0.078, 1);
 					}
-					return { nativeEngine, nativeScene, resolvedBackend };
+					const extractedDevice = (nativeEngine as { _device?: unknown } | undefined)?._device;
+					return {
+						nativeEngine,
+						nativeScene,
+						resolvedBackend,
+						sharedGpuDevice: extractedDevice ?? sharedGpuDevice
+					};
 				} catch {
 					// Fall back to unified software projection metadata handle
 				}
@@ -759,7 +893,13 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						(nativeObj as Record<string, unknown>).material = shaderMat;
 					} else if (
 						rt.PBRMaterial &&
-						(descriptor.props.metalness !== undefined || descriptor.props.roughness !== undefined)
+						(descriptor.props.metalness !== undefined ||
+							descriptor.props.roughness !== undefined ||
+							descriptor.props.map ||
+							descriptor.props.normalMap ||
+							descriptor.props.roughnessMap ||
+							descriptor.props.aoMap ||
+							descriptor.props.uvScale)
 					) {
 						const pbr = new rt.PBRMaterial(`${descriptor.name}_pbr`, root.nativeScene);
 						pbr.metallic = descriptor.props.metalness ?? 0.45;
@@ -776,13 +916,19 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						if (descriptor.props.opacity !== undefined) {
 							pbr.alpha = descriptor.props.opacity;
 						}
+						applyBabylonPbrMaps(rt, root, pbr, descriptor.props);
 						if (
 							descriptor.type === 'asset' &&
 							descriptor.props.assetKind === 'texture' &&
-							descriptor.props.assetUrl &&
-							rt.Texture
+							descriptor.props.assetUrl
 						) {
-							pbr.albedoTexture = new rt.Texture(descriptor.props.assetUrl, root.nativeScene);
+							const tex = getBabylonTexture(
+								rt,
+								root,
+								descriptor.props.assetUrl,
+								descriptor.props.uvScale
+							);
+							if (tex) pbr.albedoTexture = tex;
 						}
 						createdMaterial = pbr as { dispose?: () => void };
 						(nativeObj as Record<string, unknown>).material = pbr;
@@ -803,8 +949,14 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						if (descriptor.props.opacity !== undefined) {
 							stdMat.alpha = descriptor.props.opacity;
 						}
+						applyBabylonPbrMaps(rt, root, stdMat, descriptor.props);
 						createdMaterial = stdMat as { dispose?: () => void };
 						(nativeObj as Record<string, unknown>).material = stdMat;
+					}
+
+					if (descriptor.type === 'instanced') {
+						descriptor.nativeHandle = nativeObj;
+						syncBabylonThinInstances(descriptor, [descriptor], 0);
 					}
 
 					if (typeof nativeObj === 'object') {
@@ -906,14 +1058,32 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 			}
 		},
 
-		onUpdateProp(_root, node) {
+		onUpdateProp(root, node, key) {
 			if (node.nativeHandle) {
 				applyBabylonTransform(node.nativeHandle, node.props);
 				updateBabylonMaterialProps(
 					node.nativeHandle,
 					node.props,
-					resolveBabylonRuntime(options.runtime)
+					resolveBabylonRuntime(options.runtime),
+					root
 				);
+				if (
+					node.type === 'instanced' &&
+					(key === 'instances' || key === 'instanceCount' || key === 'computeSource')
+				) {
+					syncBabylonThinInstances(node, [node], 0);
+				}
+			}
+		},
+
+		onDestroyRoot(root) {
+			const cache = BABYLON_TEXTURE_CACHE.get(root);
+			if (cache) {
+				for (const tex of cache.values()) {
+					tex.dispose?.();
+				}
+				cache.clear();
+				BABYLON_TEXTURE_CACHE.delete(root);
 			}
 		},
 
@@ -962,6 +1132,10 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						}
 					}
 
+					if (n.type === 'instanced') {
+						syncBabylonThinInstances(n, nodes, elapsed);
+					}
+
 					if (n.type === 'compute') {
 						const particles = (
 							n.nativeHandle as {
@@ -977,30 +1151,49 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						).__ussgParticles;
 						if (particles?.length) {
 							computeParticles += particles.length;
-							const speedMul = n.props.speed ?? 1;
-							const mode = n.props.computeMode ?? 'galaxy';
-							for (let i = 0; i < particles.length; i++) {
-								const p = particles[i];
-								const t = elapsed * 0.45 * speedMul + i * 0.14;
-								const rad = 1.15 + (i % 35) * 0.055;
-								let px = Math.cos(t) * rad;
-								let py = ((i % 15) - 7) * 0.08;
-								let pz = Math.sin(t) * rad;
-								if (mode === 'wave') {
-									px = ((i % 15) - 7) * 0.28;
-									pz = (Math.floor(i / 15) - 4) * 0.28;
-									py = Math.sin(px * 1.6 + elapsed * 2.2) * 0.45;
-								} else if (mode === 'vortex') {
-									px = Math.cos(t * 1.4) * rad;
-									pz = Math.sin(t * 1.4) * rad;
-									py = Math.sin(t * 2.1) * 0.65;
+							const gpuPositions = getComputePositions(n.id);
+							if (gpuPositions && gpuPositions.length >= 3) {
+								const gpuCount = Math.floor(gpuPositions.length / 3);
+								for (let i = 0; i < particles.length; i++) {
+									const p = particles[i];
+									const src = (i % gpuCount) * 3;
+									const px = gpuPositions[src];
+									const py = gpuPositions[src + 1];
+									const pz = gpuPositions[src + 2];
+									if (p.position?.set) {
+										p.position.set(px, py, pz);
+									} else if (p.position) {
+										p.position.x = px;
+										p.position.y = py;
+										p.position.z = pz;
+									}
 								}
-								if (p.position?.set) {
-									p.position.set(px, py, pz);
-								} else if (p.position) {
-									p.position.x = px;
-									p.position.y = py;
-									p.position.z = pz;
+							} else {
+								const speedMul = n.props.speed ?? 1;
+								const mode = n.props.computeMode ?? 'galaxy';
+								for (let i = 0; i < particles.length; i++) {
+									const p = particles[i];
+									const t = elapsed * 0.45 * speedMul + i * 0.14;
+									const rad = 1.15 + (i % 35) * 0.055;
+									let px = Math.cos(t) * rad;
+									let py = ((i % 15) - 7) * 0.08;
+									let pz = Math.sin(t) * rad;
+									if (mode === 'wave') {
+										px = ((i % 15) - 7) * 0.28;
+										pz = (Math.floor(i / 15) - 4) * 0.28;
+										py = Math.sin(px * 1.6 + elapsed * 2.2) * 0.45;
+									} else if (mode === 'vortex') {
+										px = Math.cos(t * 1.4) * rad;
+										pz = Math.sin(t * 1.4) * rad;
+										py = Math.sin(t * 2.1) * 0.65;
+									}
+									if (p.position?.set) {
+										p.position.set(px, py, pz);
+									} else if (p.position) {
+										p.position.x = px;
+										p.position.y = py;
+										p.position.z = pz;
+									}
 								}
 							}
 						}
@@ -1011,6 +1204,7 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 					n.type === 'mesh' ||
 					n.type === 'rigidbody' ||
 					n.type === 'asset' ||
+					n.type === 'instanced' ||
 					n.type === 'proxy'
 				) {
 					meshCount += 1;

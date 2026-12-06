@@ -126,7 +126,15 @@ export type SceneNodeKind =
 	| 'sprite'
 	| 'layer'
 	| 'compute'
+	| 'instanced'
 	| 'proxy';
+
+export interface InstanceTransform {
+	position: Vec3;
+	rotation?: Vec3;
+	scale?: Vec3 | number;
+	color?: string;
+}
 
 export interface SceneNodeProps {
 	// Spatial & visibility
@@ -143,11 +151,21 @@ export interface SceneNodeProps {
 	metalness?: number;
 	roughness?: number;
 	emissive?: string;
+	map?: string;
+	normalMap?: string;
+	roughnessMap?: string;
+	aoMap?: string;
+	uvScale?: Vec2;
 	shader?: ShaderSource;
 	autoRotate?: boolean;
 	rotationSpeed?: number;
 	castShadow?: boolean;
 	receiveShadow?: boolean;
+
+	// InstancedMesh
+	instanceCount?: number;
+	instances?: InstanceTransform[];
+	computeSource?: string;
 
 	// Lighting
 	lightType?: LightKind;

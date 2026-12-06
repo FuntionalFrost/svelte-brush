@@ -18,10 +18,19 @@ import {
 	migrateThrelteCode,
 	type ThreeRuntimeNamespace
 } from './adapters/three.js';
-import { isHardwareGpuDevice, WebGPUComputeRunner } from './core/compute-gpu.js';
+import {
+	getComputePositions,
+	isHardwareGpuDevice,
+	WebGPUComputeRunner
+} from './core/compute-gpu.js';
 import { PhysicsWorld } from './core/physics.svelte.js';
 import { ResourceRegistry } from './core/registry.svelte.js';
-import { panOrbitTarget } from './core/renderer-engine.js';
+import {
+	dragOrbitPoint,
+	panOrbitTarget,
+	resolveInstanceTransforms,
+	writeMatrix4ColumnMajor
+} from './core/renderer-engine.js';
 import { FrameScheduler } from './core/scheduler.svelte.js';
 import { BOIDS_COMPUTE_WGSL, HOLOGRAM_SHADER } from './core/shader.js';
 import type { CollisionEvent, SceneNodeDescriptor } from './core/types.js';
@@ -31,6 +40,7 @@ import {
 	preloadSceneAssets,
 	serializeSceneForSSR
 } from './kit/index.svelte.js';
+import { createRapierBackend } from './rapier/index.js';
 
 function createMockCanvas(): HTMLCanvasElement {
 	return {
@@ -1835,5 +1845,421 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 		tAdapter.renderPass(tRoot, [tCam], 0.016, 0.5, { clear: true, passIndex: 0 });
 		expect(lookAtSpy).toHaveBeenCalledWith(-0.6, 1.1, 0.4);
 		tAdapter.destroyRoot(tRoot);
+	});
+
+	it('wires ondrag projection helper, PBR texture maps, GPUDevice extraction, InstancedMesh, and compute buffer mirror', async () => {
+		const dragged = dragOrbitPoint([0, 0, 0], { yaw: 0, pitch: 0, distance: 6 }, 100, -50, 6);
+		expect(dragged[0]).toBeGreaterThan(0);
+		expect(dragged[1]).toBeGreaterThan(0);
+
+		const matrixOut = new Float32Array(16);
+		writeMatrix4ColumnMajor(matrixOut, 0, [1.5, -2.5, 3.5], [0, 0, 0], 2);
+		expect(matrixOut[0]).toBe(2);
+		expect(matrixOut[5]).toBe(2);
+		expect(matrixOut[10]).toBe(2);
+		expect(matrixOut.slice(12, 15)).toEqual(new Float32Array([1.5, -2.5, 3.5]));
+
+		// Hardware WebGPU compute readback mirror
+		const rawMirror = new Float32Array(2 * 8);
+		rawMirror[0] = 2.25;
+		rawMirror[1] = 0.75;
+		rawMirror[2] = -1.5;
+		rawMirror[8] = -0.5;
+		rawMirror[9] = 1.25;
+		rawMirror[10] = 0.875;
+		const stagingDestroy = vi.fn();
+		const stagingBuffer = {
+			destroy: stagingDestroy,
+			mapAsync: vi.fn(async () => undefined),
+			getMappedRange: vi.fn(() => rawMirror.buffer),
+			unmap: vi.fn()
+		};
+		let bufSeq = 0;
+		const gpuDeviceWithReadback = {
+			createShaderModule: vi.fn(() => ({ label: 'compute' })),
+			createComputePipeline: vi.fn(() => ({ getBindGroupLayout: () => ({}) })),
+			createBuffer: vi.fn((desc: { label?: string }) => {
+				if (desc.label?.startsWith('ussg-staging-')) return stagingBuffer;
+				bufSeq += 1;
+				return { destroy: vi.fn(), label: desc.label ?? `buf-${bufSeq}` };
+			}),
+			createBindGroup: vi.fn(() => ({})),
+			createCommandEncoder: vi.fn(() => ({
+				beginComputePass: () => ({
+					setPipeline: vi.fn(),
+					setBindGroup: vi.fn(),
+					dispatchWorkgroups: vi.fn(),
+					end: vi.fn()
+				}),
+				copyBufferToBuffer: vi.fn(),
+				finish: () => 'cmd'
+			})),
+			queue: { writeBuffer: vi.fn(), submit: vi.fn() }
+		};
+
+		const runner = new WebGPUComputeRunner();
+		expect(
+			runner.dispatch(gpuDeviceWithReadback, 'gpu-node-1', BOIDS_COMPUTE_WGSL, 1, 2, 0.4)
+		).toBe(true);
+		await Promise.resolve();
+		await Promise.resolve();
+		const mirrored = getComputePositions('gpu-node-1');
+		expect(mirrored).not.toBeNull();
+		expect(Array.from(mirrored!)).toEqual([2.25, 0.75, -1.5, -0.5, 1.25, 0.875]);
+
+		const instComputeNode: SceneNodeDescriptor = {
+			id: 'inst-linked',
+			type: 'instanced',
+			name: 'InstLinked',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: { instanceCount: 2, computeSource: 'gpu-node-1' }
+		};
+		const computeDesc: SceneNodeDescriptor = {
+			id: 'gpu-node-1',
+			type: 'compute',
+			name: 'GPUField',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 3,
+			createdAt: 0,
+			props: { particles: 2 }
+		};
+		const resolvedInst = resolveInstanceTransforms(
+			instComputeNode,
+			[computeDesc, instComputeNode],
+			0
+		);
+		expect(resolvedInst.map((i) => i.position)).toEqual([
+			[2.25, 0.75, -1.5],
+			[-0.5, 1.25, 0.875]
+		]);
+		runner.destroy();
+		expect(getComputePositions('gpu-node-1')).toBeNull();
+		expect(stagingDestroy).toHaveBeenCalledOnce();
+
+		// Three.js PBR maps, GPUDevice extraction, and InstancedMesh
+		const loadedTextures: Array<{
+			url: string;
+			dispose: ReturnType<typeof vi.fn>;
+			repeat: { set: ReturnType<typeof vi.fn> };
+		}> = [];
+		const setMatrixAtSpy = vi.fn();
+		const threeBackendDevice = {
+			createShaderModule: vi.fn(),
+			createComputePipeline: vi.fn(),
+			createCommandEncoder: vi.fn(),
+			queue: { submit: vi.fn() }
+		};
+		const tAdapter = createThreeAdapter({
+			runtime: {
+				WebGPURenderer: class {
+					backend = { device: threeBackendDevice };
+					init = vi.fn(async () => undefined);
+					setSize = vi.fn();
+					render = vi.fn();
+					dispose = vi.fn();
+				},
+				Scene: class {
+					children: unknown[] = [];
+					add = vi.fn((o: unknown) => this.children.push(o));
+					remove = vi.fn();
+				},
+				BoxGeometry: class {
+					dispose = vi.fn();
+				},
+				MeshStandardMaterial: class {
+					[key: string]: unknown;
+					dispose = vi.fn();
+				},
+				Mesh: class {
+					[key: string]: unknown;
+					position = { set: vi.fn() };
+					rotation = { set: vi.fn() };
+					scale = { set: vi.fn() };
+					constructor(
+						public geometry: unknown,
+						public material: unknown
+					) {}
+				},
+				InstancedMesh: class {
+					[key: string]: unknown;
+					count: number;
+					instanceMatrix = { needsUpdate: false };
+					position = { set: vi.fn() };
+					rotation = { set: vi.fn() };
+					scale = { set: vi.fn() };
+					setMatrixAt = setMatrixAtSpy;
+					dispose = vi.fn();
+					constructor(
+						public geometry: unknown,
+						public material: unknown,
+						count: number
+					) {
+						this.count = count;
+					}
+				},
+				Matrix4: class {
+					fromArray(arr: Float32Array | number[]) {
+						return Array.from(arr);
+					}
+				},
+				RepeatWrapping: 1000,
+				TextureLoader: class {
+					loadAsync = vi.fn(async (url: string) => {
+						const tex = {
+							url,
+							repeat: { set: vi.fn() },
+							dispose: vi.fn()
+						};
+						loadedTextures.push(tex);
+						return tex;
+					});
+				}
+			}
+		});
+		const tRoot = await tAdapter.createRoot(createMockCanvas(), { backend: 'webgpu' });
+		expect(tRoot.sharedGpuDevice).toBe(threeBackendDevice);
+
+		const pbrMesh: SceneNodeDescriptor = {
+			id: 't-pbr',
+			type: 'mesh',
+			name: 'PbrCube',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'box',
+				map: '/tex/albedo.png',
+				normalMap: '/tex/normal.png',
+				roughnessMap: '/tex/rough.png',
+				aoMap: '/tex/ao.png',
+				uvScale: [2, 3]
+			}
+		};
+		pbrMesh.nativeHandle = tAdapter.createNode(tRoot, pbrMesh);
+		await Promise.resolve();
+		await Promise.resolve();
+		const matObj = (pbrMesh.nativeHandle as { material: Record<string, unknown> }).material;
+		expect(matObj.map).toBeDefined();
+		expect(matObj.normalMap).toBeDefined();
+		expect(matObj.roughnessMap).toBeDefined();
+		expect(matObj.aoMap).toBeDefined();
+		expect(loadedTextures[0]?.repeat.set).toHaveBeenCalledWith(2, 3);
+
+		const instNode: SceneNodeDescriptor = {
+			id: 't-inst',
+			type: 'instanced',
+			name: 'InstCubes',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				instanceCount: 3,
+				instances: [{ position: [1, 0, 0] }, { position: [0, 2, 0] }, { position: [0, 0, 3] }]
+			}
+		};
+		instNode.nativeHandle = tAdapter.createNode(tRoot, instNode);
+		expect(setMatrixAtSpy).toHaveBeenCalledTimes(3);
+		tAdapter.destroyRoot(tRoot);
+		expect(loadedTextures.every((t) => t.dispose.mock.calls.length === 1)).toBe(true);
+
+		// Babylon.js PBR maps, _device extraction, and thinInstanceSetBuffer
+		const thinBufferSpy = vi.fn();
+		const babylonDevice = { label: 'BabylonRealWebGPUDevice' };
+		const bTextures: Array<{
+			url: string;
+			uScale?: number;
+			vScale?: number;
+			dispose: ReturnType<typeof vi.fn>;
+		}> = [];
+		const bAdapter = createBabylonAdapter({
+			runtime: {
+				WebGPUEngine: class {
+					_device = babylonDevice;
+					initAsync = vi.fn(async () => undefined);
+					beginFrame = vi.fn();
+					endFrame = vi.fn();
+					dispose = vi.fn();
+				},
+				Scene: class {
+					render = vi.fn();
+					dispose = vi.fn();
+				},
+				PBRMaterial: class {
+					[key: string]: unknown;
+					dispose = vi.fn();
+				},
+				Texture: class {
+					url: string;
+					uScale?: number;
+					vScale?: number;
+					dispose = vi.fn();
+					constructor(url: string) {
+						this.url = url;
+						bTextures.push(this);
+					}
+				},
+				MeshBuilder: {
+					CreateBox: () => ({
+						position: { x: 0, y: 0, z: 0 },
+						rotation: { x: 0, y: 0, z: 0 },
+						scaling: { x: 1, y: 1, z: 1 },
+						thinInstanceSetBuffer: thinBufferSpy,
+						dispose: vi.fn()
+					})
+				}
+			}
+		});
+		const bRoot = await bAdapter.createRoot(createMockCanvas(), { backend: 'webgpu' });
+		expect(bRoot.sharedGpuDevice).toBe(babylonDevice);
+
+		const bInstNode: SceneNodeDescriptor = {
+			id: 'b-inst',
+			type: 'instanced',
+			name: 'BabylonThinBatch',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'box',
+				map: '/tex/albedo.png',
+				normalMap: '/tex/normal.png',
+				roughnessMap: '/tex/rough.png',
+				aoMap: '/tex/ao.png',
+				uvScale: [2, 2],
+				instances: [{ position: [2, 1, -1] }, { position: [-1, 0, 2] }]
+			}
+		};
+		bInstNode.nativeHandle = bAdapter.createNode(bRoot, bInstNode);
+		const bMat = (bInstNode.nativeHandle as { material: Record<string, unknown> }).material;
+		expect(bMat.albedoTexture).toBeDefined();
+		expect(bMat.bumpTexture).toBeDefined();
+		expect(bMat.metallicTexture).toBeDefined();
+		expect(bMat.ambientTexture).toBeDefined();
+		expect(bTextures[0]?.uScale).toBe(2);
+		expect(thinBufferSpy).toHaveBeenCalledWith('matrix', expect.any(Float32Array), 16, false);
+		bAdapter.destroyRoot(bRoot);
+		expect(bTextures.every((t) => t.dispose.mock.calls.length === 1)).toBe(true);
+	});
+
+	it('creates a Rapier3D PhysicsBackend via svelte-brush/rapier and syncs bodies, joints, impulses, and disposal', async () => {
+		const stepSpy = vi.fn();
+		const freeSpy = vi.fn();
+		const applyImpulseSpy = vi.fn();
+		const createJointSpy = vi.fn(() => ({ id: 'joint-1' }));
+		const removeJointSpy = vi.fn();
+		const removeBodySpy = vi.fn();
+
+		const createdBodies: Array<{
+			translation: () => { x: number; y: number; z: number };
+			rotation: () => { x: number; y: number; z: number; w: number };
+			linvel: () => { x: number; y: number; z: number };
+			applyImpulse: typeof applyImpulseSpy;
+		}> = [];
+
+		const mockRapier = {
+			init: vi.fn(async () => undefined),
+			World: class {
+				timestep = 0.016;
+				createRigidBody() {
+					const b = {
+						translation: () => ({ x: 1.5, y: 0.75, z: -0.5 }),
+						rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }),
+						linvel: () => ({ x: 0.2, y: -1.1, z: 0 }),
+						applyImpulse: applyImpulseSpy
+					};
+					createdBodies.push(b);
+					return b;
+				}
+				removeRigidBody = removeBodySpy;
+				createCollider = vi.fn();
+				createImpulseJoint = createJointSpy;
+				removeImpulseJoint = removeJointSpy;
+				step = stepSpy;
+				free = freeSpy;
+			},
+			RigidBodyDesc: {
+				dynamic: () => ({
+					setTranslation: vi.fn(),
+					setLinvel: vi.fn(),
+					setAngvel: vi.fn(),
+					setLinearDamping: vi.fn(),
+					setAngularDamping: vi.fn()
+				}),
+				fixed: () => ({ setTranslation: vi.fn() }),
+				kinematicPositionBased: () => ({ setTranslation: vi.fn() })
+			},
+			ColliderDesc: {
+				ball: () => ({ setRestitution: vi.fn(), setFriction: vi.fn() }),
+				cuboid: () => ({ setRestitution: vi.fn(), setFriction: vi.fn() }),
+				cylinder: () => ({ setRestitution: vi.fn(), setFriction: vi.fn() })
+			},
+			JointData: {
+				spherical: vi.fn(() => ({ kind: 'spherical' })),
+				revolute: vi.fn(() => ({ kind: 'revolute' }))
+			}
+		};
+
+		const backend = createRapierBackend({ runtime: mockRapier, floorY: -1.25 });
+		expect(backend.id).toBe('rapier3d');
+		await backend.init?.();
+		expect(mockRapier.init).toHaveBeenCalledOnce();
+
+		const bodyA: SceneNodeDescriptor = {
+			id: 'rb-a',
+			type: 'rigidbody',
+			name: 'SphereA',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'sphere',
+				position: [0, 2, 0],
+				physics: { enabled: true, bodyType: 'dynamic', collider: 'sphere', velocity: [0, 0, 0] }
+			}
+		};
+		const bodyB: SceneNodeDescriptor = {
+			id: 'rb-b',
+			type: 'rigidbody',
+			name: 'BoxB',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 4,
+			createdAt: 0,
+			props: {
+				geometry: 'box',
+				position: [2, 2, 0],
+				physics: { enabled: true, bodyType: 'dynamic', collider: 'box', velocity: [0, 0, 0] }
+			}
+		};
+
+		backend.step(
+			[bodyA, bodyB],
+			[{ id: 'j-1', type: 'distance', bodyA: 'SphereA', bodyB: 'BoxB' }],
+			0.016,
+			0.1
+		);
+		expect(stepSpy).toHaveBeenCalledOnce();
+		expect(createJointSpy).toHaveBeenCalledOnce();
+		expect(bodyA.props.position).toEqual([1.5, 0.75, -0.5]);
+		expect(bodyA.props.physics?.velocity).toEqual([0.2, -1.1, 0]);
+
+		backend.applyImpulseAll?.([bodyA, bodyB], 4);
+		expect(applyImpulseSpy).toHaveBeenCalledTimes(2);
+
+		// Unmounting bodyB removes its Rapier body and joint cleanly
+		backend.step([bodyA], [], 0.016, 0.2);
+		expect(removeBodySpy).toHaveBeenCalledOnce();
+		expect(removeJointSpy).toHaveBeenCalledOnce();
+
+		backend.dispose?.();
+		expect(freeSpy).toHaveBeenCalledOnce();
 	});
 });

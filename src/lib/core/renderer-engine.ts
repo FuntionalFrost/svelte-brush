@@ -2,6 +2,7 @@ import type {
 	ComputeMode,
 	EngineId,
 	GeometryKind,
+	InstanceTransform,
 	PhysicsJointConfig,
 	RaycastHit,
 	RenderPassStats,
@@ -9,6 +10,7 @@ import type {
 	SceneNodeDescriptor,
 	Vec3
 } from './types.js';
+import { getComputePositions } from './compute-gpu.js';
 
 interface GeometryData {
 	vertices: Vec3[];
@@ -31,6 +33,26 @@ export interface OrbitState {
 	target?: Vec3;
 }
 
+function getOrbitCameraBasis(orbit: OrbitState): {
+	rightX: number;
+	rightZ: number;
+	upX: number;
+	upY: number;
+	upZ: number;
+} {
+	const cosY = Math.cos(orbit.yaw);
+	const sinY = Math.sin(orbit.yaw);
+	const cosP = Math.cos(orbit.pitch);
+	const sinP = Math.sin(orbit.pitch);
+	return {
+		rightX: cosY,
+		rightZ: -sinY,
+		upX: -sinY * sinP,
+		upY: cosP,
+		upZ: -cosY * sinP
+	};
+}
+
 /**
  * Applies screen-space pan deltas (pixels) to an OrbitState target along the camera's local right/up axes.
  */
@@ -40,24 +62,34 @@ export function panOrbitTarget(
 	dy: number,
 	sensitivity = 0.0022
 ): Vec3 {
-	const cosY = Math.cos(orbit.yaw);
-	const sinY = Math.sin(orbit.yaw);
-	const cosP = Math.cos(orbit.pitch);
-	const sinP = Math.sin(orbit.pitch);
-
+	const { rightX, rightZ, upX, upY, upZ } = getOrbitCameraBasis(orbit);
 	const scale = orbit.distance * sensitivity;
-	const rightX = cosY;
-	const rightZ = -sinY;
-	const upX = -sinY * sinP;
-	const upY = cosP;
-	const upZ = -cosY * sinP;
-
 	const prev = orbit.target ?? [0, 0, 0];
 	const clamp = (v: number) => Math.max(-4.5, Math.min(4.5, v));
 	return [
 		clamp(prev[0] - rightX * dx * scale + upX * dy * scale),
 		clamp(prev[1] + upY * dy * scale),
 		clamp(prev[2] - rightZ * dx * scale + upZ * dy * scale)
+	];
+}
+
+/**
+ * Projects a cumulative screen-space pointer drag delta onto the camera-facing plane at `distance`.
+ */
+export function dragOrbitPoint(
+	origin: Vec3,
+	orbit: OrbitState,
+	dx: number,
+	dy: number,
+	distance = orbit.distance,
+	sensitivity = 0.0022
+): Vec3 {
+	const { rightX, rightZ, upX, upY, upZ } = getOrbitCameraBasis(orbit);
+	const scale = Math.max(0.5, distance) * sensitivity;
+	return [
+		Number((origin[0] + rightX * dx * scale - upX * dy * scale).toFixed(3)),
+		Number((origin[1] - upY * dy * scale).toFixed(3)),
+		Number((origin[2] + rightZ * dx * scale - upZ * dy * scale).toFixed(3))
 	];
 }
 
@@ -483,6 +515,112 @@ function computeParticlePosition(
 	};
 }
 
+/**
+ * Resolves per-instance transforms for `<InstancedMesh>` nodes across hardware adapters and software fallback,
+ * sourcing live positions from explicit `instances`, linked hardware/analytic `<Compute>` fields, or procedural grids.
+ */
+export function resolveInstanceTransforms(
+	node: SceneNodeDescriptor,
+	allNodes: SceneNodeDescriptor[],
+	elapsed: number,
+	maxCount = 512
+): InstanceTransform[] {
+	if (node.props.instances?.length) {
+		return node.props.instances.slice(0, maxCount);
+	}
+
+	const count = Math.min(maxCount, Math.max(1, node.props.instanceCount ?? 64));
+	const computeSource = node.props.computeSource;
+	const computeNode = computeSource
+		? allNodes.find(
+				(n) => n.type === 'compute' && (n.id === computeSource || n.name === computeSource)
+			)
+		: undefined;
+
+	const gpuMirror = computeNode ? getComputePositions(computeNode.id) : null;
+	const speed = computeNode?.props.speed ?? 1;
+	const mode = computeNode?.props.computeMode ?? 'galaxy';
+	const result: InstanceTransform[] = [];
+
+	if (computeNode) {
+		const gpuCount = gpuMirror ? Math.floor(gpuMirror.length / 3) : 0;
+		for (let i = 0; i < count; i++) {
+			let pos: Vec3;
+			if (gpuMirror && gpuCount > 0) {
+				const idx = (i % gpuCount) * 3;
+				pos = [gpuMirror[idx], gpuMirror[idx + 1], gpuMirror[idx + 2]];
+			} else {
+				pos = computeParticlePosition(i, count, mode, elapsed * speed).pos;
+			}
+			result.push({
+				position: pos,
+				rotation: [elapsed * 0.4 + i * 0.05, elapsed * 0.7 + i * 0.08, 0],
+				scale: 0.16
+			});
+		}
+		return result;
+	}
+
+	const cols = Math.max(2, Math.ceil(Math.sqrt(count)));
+	const rows = Math.max(1, Math.ceil(count / cols));
+	const spacing = 0.72;
+	for (let i = 0; i < count; i++) {
+		const col = i % cols;
+		const row = Math.floor(i / cols);
+		const x = (col - (cols - 1) * 0.5) * spacing;
+		const z = (row - (rows - 1) * 0.5) * spacing;
+		const y = Math.sin(x * 1.4 + z * 1.4 + elapsed * 1.6) * 0.18;
+		result.push({
+			position: [x, y, z],
+			rotation: [0, elapsed * 0.45 + i * 0.1, 0],
+			scale: 0.24
+		});
+	}
+	return result;
+}
+
+/**
+ * Writes a column-major 4x4 affine transform matrix (compatible with both Three.js `Matrix4.fromArray`
+ * and Babylon.js `Mesh.thinInstanceSetBuffer`) into `out` starting at `offset`.
+ */
+export function writeMatrix4ColumnMajor(
+	out: Float32Array,
+	offset: number,
+	position: Vec3,
+	rotation: Vec3 = [0, 0, 0],
+	scale: Vec3 | number = 1
+): void {
+	const [sx, sy, sz] = resolveScale(scale);
+	const [rx, ry, rz] = rotation;
+	const cx = Math.cos(rx);
+	const sxr = Math.sin(rx);
+	const cy = Math.cos(ry);
+	const syr = Math.sin(ry);
+	const cz = Math.cos(rz);
+	const szr = Math.sin(rz);
+
+	// Intrinsic ZYX / Euler XYZ column-major basis
+	out[offset + 0] = cy * cz * sx;
+	out[offset + 1] = (sxr * syr * cz + cx * szr) * sx;
+	out[offset + 2] = (-cx * syr * cz + sxr * szr) * sx;
+	out[offset + 3] = 0;
+
+	out[offset + 4] = -cy * szr * sy;
+	out[offset + 5] = (-sxr * syr * szr + cx * cz) * sy;
+	out[offset + 6] = (cx * syr * szr + sxr * cz) * sy;
+	out[offset + 7] = 0;
+
+	out[offset + 8] = syr * sz;
+	out[offset + 9] = -sxr * cy * sz;
+	out[offset + 10] = cx * cy * sz;
+	out[offset + 11] = 0;
+
+	out[offset + 12] = position[0];
+	out[offset + 13] = position[1];
+	out[offset + 14] = position[2];
+	out[offset + 15] = 1;
+}
+
 export function renderUnifiedScene(
 	state: CanvasRenderContextState,
 	nodes: Iterable<SceneNodeDescriptor>,
@@ -605,11 +743,85 @@ export function renderUnifiedScene(
 		// 2. Render 3D Meshes & Layer-1 3D Proxies
 		const projectedFaces: ProjectedFace[] = [];
 
+		const pushMeshFaces = (
+			geom: GeometryData,
+			worldPos: Vec3,
+			worldRot: Vec3,
+			worldScale: Vec3,
+			baseColor: string,
+			wireframe: boolean,
+			opacity: number,
+			metalness: number,
+			emissive: string | undefined,
+			hasShader: boolean,
+			isSelected: boolean,
+			isHovered: boolean
+		) => {
+			const worldVerts: Vec3[] = geom.vertices.map((v) => {
+				const scaled: Vec3 = [v[0] * worldScale[0], v[1] * worldScale[1], v[2] * worldScale[2]];
+				const rotated = rotatePoint(scaled, worldRot);
+				return [rotated[0] + worldPos[0], rotated[1] + worldPos[1], rotated[2] + worldPos[2]];
+			});
+
+			const screenVerts = worldVerts.map((v) =>
+				projectToScreen(v, orbit, width, height, cameraFov)
+			);
+
+			triangles += geom.faces.length * 2;
+
+			for (const face of geom.faces) {
+				const sPts = face.map((idx) => screenVerts[idx]);
+				if (sPts.some((p) => p === null)) continue;
+
+				const v0 = worldVerts[face[0]];
+				const v1 = worldVerts[face[1]];
+				const v2 = worldVerts[face[2]];
+				const normal = normalizeVec3(crossVec3(subVec3(v1, v0), subVec3(v2, v0)));
+
+				const p0 = sPts[0]!;
+				const p1 = sPts[1]!;
+				const p2 = sPts[2]!;
+				const cross2D = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+				if (!wireframe && cross2D < 0) continue;
+
+				const ndotl = Math.max(0, dotVec3(normal, lightDir));
+				const ambient = 0.28;
+				const specular = Math.pow(ndotl, 6) * (0.25 + metalness * 0.5);
+				const shade = Math.min(1.35, (ambient + ndotl * 0.78) * lightIntensity);
+
+				let stroke = isSelected
+					? '#fde047'
+					: isHovered
+						? '#ffffff'
+						: wireframe
+							? baseColor
+							: 'rgba(255,255,255,0.16)';
+
+				if (hasShader) {
+					const wave = 0.8 + 0.2 * Math.sin(elapsed * 4 + v0[1] * 3.5);
+					stroke = isSelected ? '#fde047' : `rgba(125, 211, 252, ${0.45 * wave})`;
+				}
+
+				const avgDepth =
+					sPts.reduce((acc, item) => acc + (item?.depth ?? 0), 0) / Math.max(1, sPts.length);
+
+				projectedFaces.push({
+					points: sPts.map((pt) => [pt!.x, pt!.y]),
+					depth: avgDepth,
+					fill: shadeColor(baseColor, shade, specular, emissive),
+					stroke,
+					alpha: wireframe ? 0.9 : opacity,
+					wireframe
+				});
+			}
+		};
+
 		for (const n of allNodes) {
 			if (
 				n.type !== 'mesh' &&
 				n.type !== 'rigidbody' &&
 				n.type !== 'asset' &&
+				n.type !== 'instanced' &&
 				!(n.type === 'proxy' && n.engine !== 'pixi')
 			)
 				continue;
@@ -622,75 +834,62 @@ export function renderUnifiedScene(
 			const baseColor = n.props.color ?? palette.accent;
 			const wireframe = n.props.wireframe ?? false;
 			const opacity = n.props.opacity ?? 0.96;
-
-			const worldVerts: Vec3[] = geom.vertices.map((v) => {
-				const scaled: Vec3 = [
-					v[0] * transform.scale[0],
-					v[1] * transform.scale[1],
-					v[2] * transform.scale[2]
-				];
-				const rotated = rotatePoint(scaled, transform.rotation);
-				return [
-					rotated[0] + transform.position[0],
-					rotated[1] + transform.position[1],
-					rotated[2] + transform.position[2]
-				];
-			});
-
-			const screenVerts = worldVerts.map((v) =>
-				projectToScreen(v, orbit, width, height, cameraFov)
-			);
+			const metalness = n.props.metalness ?? 0.35;
 
 			drawCalls += 1;
-			triangles += geom.faces.length * 2;
 
-			for (const face of geom.faces) {
-				const sPts = face.map((idx) => screenVerts[idx]);
-				if (sPts.some((p) => p === null)) continue;
-
-				const v0 = worldVerts[face[0]];
-				const v1 = worldVerts[face[1]];
-				const v2 = worldVerts[face[2]];
-				const normal = normalizeVec3(crossVec3(subVec3(v1, v0), subVec3(v2, v0)));
-
-				// Back-face culling for solid meshes
-				const p0 = sPts[0]!;
-				const p1 = sPts[1]!;
-				const p2 = sPts[2]!;
-				const cross2D = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
-				if (!wireframe && cross2D < 0) continue;
-
-				const ndotl = Math.max(0, dotVec3(normal, lightDir));
-				const ambient = 0.28;
-				const metalness = n.props.metalness ?? 0.35;
-				const specular = Math.pow(ndotl, 6) * (0.25 + metalness * 0.5);
-				const shade = Math.min(1.35, (ambient + ndotl * 0.78) * lightIntensity);
-
-				let stroke = isSelected
-					? '#fde047'
-					: isHovered
-						? '#ffffff'
-						: wireframe
-							? baseColor
-							: 'rgba(255,255,255,0.16)';
-
-				if (n.props.shader) {
-					const wave = 0.8 + 0.2 * Math.sin(elapsed * 4 + v0[1] * 3.5);
-					stroke = isSelected ? '#fde047' : `rgba(125, 211, 252, ${0.45 * wave})`;
+			if (n.type === 'instanced') {
+				const items = resolveInstanceTransforms(n, allNodes, elapsed, 256);
+				for (const item of items) {
+					const iScale = resolveScale(item.scale ?? 0.26);
+					const localPos = rotatePoint(
+						[
+							item.position[0] * transform.scale[0],
+							item.position[1] * transform.scale[1],
+							item.position[2] * transform.scale[2]
+						],
+						transform.rotation
+					);
+					pushMeshFaces(
+						geom,
+						[
+							transform.position[0] + localPos[0],
+							transform.position[1] + localPos[1],
+							transform.position[2] + localPos[2]
+						],
+						item.rotation ?? transform.rotation,
+						[
+							iScale[0] * transform.scale[0],
+							iScale[1] * transform.scale[1],
+							iScale[2] * transform.scale[2]
+						],
+						item.color ?? baseColor,
+						wireframe,
+						opacity,
+						metalness,
+						n.props.emissive,
+						Boolean(n.props.shader),
+						isSelected,
+						isHovered
+					);
 				}
-
-				const avgDepth =
-					sPts.reduce((acc, item) => acc + (item?.depth ?? 0), 0) / Math.max(1, sPts.length);
-
-				projectedFaces.push({
-					points: sPts.map((pt) => [pt!.x, pt!.y]),
-					depth: avgDepth,
-					fill: shadeColor(baseColor, shade, specular, n.props.emissive),
-					stroke,
-					alpha: wireframe ? 0.9 : opacity,
-					wireframe
-				});
+				continue;
 			}
+
+			pushMeshFaces(
+				geom,
+				transform.position,
+				transform.rotation,
+				transform.scale,
+				baseColor,
+				wireframe,
+				opacity,
+				metalness,
+				n.props.emissive,
+				Boolean(n.props.shader),
+				isSelected,
+				isHovered
+			);
 		}
 
 		// Painter's algorithm depth sort (back to front)
@@ -1112,6 +1311,7 @@ export function raycast3DMeshes(
 			n.type !== 'mesh' &&
 			n.type !== 'rigidbody' &&
 			n.type !== 'asset' &&
+			n.type !== 'instanced' &&
 			n.type !== 'text' &&
 			!(n.type === 'proxy' && n.engine !== 'pixi')
 		)

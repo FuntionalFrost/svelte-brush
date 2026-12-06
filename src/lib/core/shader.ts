@@ -155,7 +155,9 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
   var p = particles[i];
   let swirl = vec3f(-p.pos.z, sin(p.pos.x + uSim.dt + uSim.elapsed * 0.25) * 0.4, p.pos.x);
   let swirlLen = max(length(swirl), 0.0001);
-  p.vel = vec4f(mix(p.vel.xyz, (swirl / swirlLen) * 1.4, 0.08), 1.0);
+  let radialPull = -p.pos.xyz * 0.35;
+  let desiredVel = (swirl / swirlLen) * 1.4 + radialPull;
+  p.vel = vec4f(mix(p.vel.xyz, desiredVel, 0.08), 1.0);
   p.pos = vec4f(p.pos.xyz + p.vel.xyz * uSim.dt, 1.0);
   particles[i] = p;
 }`;

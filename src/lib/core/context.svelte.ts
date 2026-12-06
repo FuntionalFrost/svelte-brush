@@ -277,6 +277,7 @@ export class StageController {
 			(input.type === 'mesh' ||
 				input.type === 'rigidbody' ||
 				input.type === 'asset' ||
+				input.type === 'instanced' ||
 				input.type === 'text' ||
 				input.type === 'sprite')
 		) {
@@ -351,6 +352,7 @@ export class StageController {
 					n.type === 'mesh' ||
 					n.type === 'rigidbody' ||
 					n.type === 'asset' ||
+					n.type === 'instanced' ||
 					n.type === 'text' ||
 					n.type === 'sprite'
 			);

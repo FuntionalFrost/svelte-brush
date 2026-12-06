@@ -84,6 +84,8 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 		await expect(page.getByText('LIVE NATIVE ENGINE')).toBeVisible({ timeout: 20_000 });
 		await expect(page.getByText(/THREE\.WebGLRenderer/)).toBeVisible();
 		await expect(page.locator('canvas')).toHaveCount(2, { timeout: 10_000 });
+		await expect(page.getByText('Instanced Ring')).toBeVisible();
+		await expect(page.getByText('Draggable Beacon')).toBeVisible();
 		let canvas = page.locator('canvas').first();
 		await expect(canvas).toBeVisible();
 		let box = await canvas.boundingBox();
@@ -111,6 +113,7 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 		});
 		await expect(page.getByText('LIVE NATIVE ENGINE')).toBeVisible();
 		await expect(page.locator('canvas')).toHaveCount(2, { timeout: 10_000 });
+		await expect(page.getByText('Instanced Ring')).toBeVisible();
 		canvas = page.locator('canvas').first();
 		await expect(canvas).toBeVisible();
 		box = await canvas.boundingBox();

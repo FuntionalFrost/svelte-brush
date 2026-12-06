@@ -36,7 +36,7 @@
 		StageController
 	} from '../core/context.svelte.js';
 	import type { RaycastHit, Vec3 } from '../core/types.js';
-	import { panOrbitTarget, type OrbitState } from '../core/renderer-engine.js';
+	import { dragOrbitPoint, panOrbitTarget, type OrbitState } from '../core/renderer-engine.js';
 
 	let {
 		adapter,
@@ -84,7 +84,7 @@
 	} | null = null;
 	let dragState: {
 		active: boolean;
-		mode: 'orbit' | 'pan';
+		mode: 'orbit' | 'pan' | 'node';
 		moved: boolean;
 		startX: number;
 		startY: number;
@@ -92,6 +92,12 @@
 		lastY: number;
 		startYaw: number;
 		startPitch: number;
+		nodeDrag?: {
+			nodeId: string;
+			startPoint: Vec3;
+			hit: RaycastHit;
+			blocked3D: boolean;
+		};
 	} | null = null;
 
 	// Initialize adapter asynchronously whenever canvas, adapter, or backend preference changes
@@ -338,7 +344,7 @@
 	}
 
 	function handlePointerDown(event: PointerEvent) {
-		if (!interactiveOrbit || !canvasEl) return;
+		if (!canvasEl) return;
 		activePointers[event.pointerId] = { x: event.clientX, y: event.clientY };
 		try {
 			canvasEl.setPointerCapture?.(event.pointerId);
@@ -348,16 +354,55 @@
 
 		const pinch = getPinchMetrics();
 		if (pinch) {
+			if (!interactiveOrbit) return;
 			pinchState = {
 				prevDist: pinch.dist,
 				prevMidX: pinch.midX,
 				prevMidY: pinch.midY
 			};
-			if (dragState) dragState.moved = true;
+			if (dragState) {
+				dragState.moved = true;
+				dragState.nodeDrag = undefined;
+				dragState.mode = 'orbit';
+			}
 			return;
 		}
 
 		pinchState = null;
+		if (event.button === 0 && !event.shiftKey && Object.keys(activePointers).length === 1) {
+			const coords = getCanvasLocalCoords(event);
+			if (coords) {
+				const { hit, blocked3D } = performHitTest(
+					coords.normX,
+					coords.normY,
+					coords.width,
+					coords.height
+				);
+				if (hit && hit.node.props.ondrag) {
+					controller.selectedNodeId = hit.node.id;
+					dragState = {
+						active: true,
+						mode: 'node',
+						moved: false,
+						startX: event.clientX,
+						startY: event.clientY,
+						lastX: event.clientX,
+						lastY: event.clientY,
+						startYaw: orbitState.yaw,
+						startPitch: orbitState.pitch,
+						nodeDrag: {
+							nodeId: hit.node.id,
+							startPoint: [...hit.point] as Vec3,
+							hit,
+							blocked3D
+						}
+					};
+					return;
+				}
+			}
+		}
+
+		if (!interactiveOrbit) return;
 		dragState = {
 			active: true,
 			mode: event.button === 2 || event.shiftKey ? 'pan' : 'orbit',
@@ -402,8 +447,33 @@
 			dragState.lastX = event.clientX;
 			dragState.lastY = event.clientY;
 
-			if (Math.hypot(dx, dy) > 3) {
+			if (Math.hypot(dx, dy) > 2) {
 				dragState.moved = true;
+			}
+			if (dragState.mode === 'node' && dragState.nodeDrag) {
+				const { nodeId, startPoint, hit, blocked3D } = dragState.nodeDrag;
+				const liveNode = controller.nodes.get(nodeId) ?? hit.node;
+				const coords = getCanvasLocalCoords(event);
+				const point: Vec3 =
+					hit.layer === '2d'
+						? [Math.round(coords?.x ?? event.clientX), Math.round(coords?.y ?? event.clientY), 0]
+						: dragOrbitPoint(startPoint, orbitState, dx, dy, hit.distance);
+				const dragEvt: USSGPointerEvent = {
+					nodeId: liveNode.id,
+					nodeName: liveNode.name,
+					engine: liveNode.engine,
+					layer: hit.layer,
+					point,
+					normal: hit.normal,
+					distance: hit.distance,
+					screenX: Math.round(coords?.x ?? event.clientX),
+					screenY: Math.round(coords?.y ?? event.clientY),
+					blocked3D,
+					stopPropagation: () => undefined
+				};
+				controller.lastPointerEvent = dragEvt;
+				liveNode.props.ondrag?.(dragEvt);
+				return;
 			}
 			if (dragState.mode === 'pan') {
 				orbitState.target = panOrbitTarget(orbitState, stepDx, stepDy);

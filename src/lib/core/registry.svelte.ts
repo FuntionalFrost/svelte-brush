@@ -28,6 +28,7 @@ const RESOURCE_PROFILE: Record<SceneNodeKind, GpuResourceKind[]> = {
 	asset: ['geometry', 'material', 'texture', 'sceneNode'],
 	sprite: ['texture', 'material', 'sceneNode'],
 	compute: ['storageBuffer', 'shaderPipeline', 'sceneNode'],
+	instanced: ['geometry', 'material', 'storageBuffer', 'sceneNode'],
 	light: ['sceneNode'],
 	camera: ['sceneNode'],
 	group: ['sceneNode'],

@@ -35,7 +35,9 @@ export interface EngineAdapterConfig {
 		nativeEngine?: unknown;
 		nativeScene?: unknown;
 		resolvedBackend?: ResolvedBackend;
+		sharedGpuDevice?: unknown;
 	}>;
+	onDestroyRoot?: (root: AdapterRootHandle) => void;
 	onCreateNode?: (root: AdapterRootHandle, descriptor: SceneNodeDescriptor) => unknown;
 	onAttachChild?: (
 		root: AdapterRootHandle,
@@ -168,7 +170,7 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 				engineId: config.id,
 				backend: resolvedBackend,
 				canvas,
-				sharedGpuDevice,
+				sharedGpuDevice: hooks.sharedGpuDevice ?? sharedGpuDevice,
 				nativeEngine: hooks.nativeEngine,
 				nativeScene: hooks.nativeScene
 			};
@@ -355,6 +357,7 @@ export function createBaseAdapter(config: EngineAdapterConfig): RenderAdapter {
 
 		destroyRoot(root: AdapterRootHandle): void {
 			computeRunner.destroy();
+			config.onDestroyRoot?.(root);
 			const nativeScene = root.nativeScene as { dispose?: () => void } | undefined;
 			if (nativeScene?.dispose) nativeScene.dispose();
 			const native = root.nativeEngine as

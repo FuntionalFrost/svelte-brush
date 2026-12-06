@@ -5,6 +5,7 @@
 		PhysicsBodyProps,
 		ShaderSource,
 		USSGPointerEvent,
+		Vec2,
 		Vec3
 	} from '../core/types.js';
 
@@ -19,6 +20,11 @@
 		metalness?: number;
 		roughness?: number;
 		emissive?: string;
+		map?: string;
+		normalMap?: string;
+		roughnessMap?: string;
+		aoMap?: string;
+		uvScale?: Vec2;
 		opacity?: number;
 		visible?: boolean;
 		shader?: ShaderSource;
@@ -49,6 +55,11 @@
 		metalness = 0.45,
 		roughness = 0.35,
 		emissive,
+		map,
+		normalMap,
+		roughnessMap,
+		aoMap,
+		uvScale,
 		opacity = 0.96,
 		visible = true,
 		shader,
@@ -78,6 +89,11 @@
 				metalness,
 				roughness,
 				emissive,
+				map,
+				normalMap,
+				roughnessMap,
+				aoMap,
+				uvScale,
 				opacity,
 				visible,
 				shader,

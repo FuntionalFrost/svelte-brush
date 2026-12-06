@@ -34,7 +34,9 @@ try {
 		'dist/adapters/babylon.js',
 		'dist/adapters/pixi.js',
 		'dist/adapters/three.js',
-		'dist/kit/index.svelte.js'
+		'dist/kit/index.svelte.js',
+		'dist/rapier/index.js',
+		'dist/rapier/index.d.ts'
 	];
 
 	for (const rel of requiredFiles) {
@@ -46,6 +48,7 @@ try {
 
 	await import(pathToFileURL(resolve(extractedPkgDir, 'dist/core/shader.js')).href);
 	await import(pathToFileURL(resolve(extractedPkgDir, 'dist/kit/index.svelte.js')).href);
+	await import(pathToFileURL(resolve(extractedPkgDir, 'dist/rapier/index.js')).href);
 
 	console.log(`test:pack verified ${requiredFiles.length} packed entries and ESM entrypoints.`);
 } finally {
