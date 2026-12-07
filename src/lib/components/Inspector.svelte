@@ -61,7 +61,7 @@
 				w,
 				h
 			);
-			if (pt) {
+			if (pt && pt.x >= 12 && pt.x <= w - 12 && pt.y >= 12 && pt.y <= h - 12) {
 				axes.push({ axis: s.axis, label: s.label, color: s.color, x: pt.x, y: pt.y });
 			}
 		}
@@ -204,7 +204,7 @@
 	<aside
 		class="pointer-events-auto absolute top-12 bottom-3 {position === 'right'
 			? 'right-3'
-			: 'left-3'} z-20 flex w-72 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-white/12 bg-neutral-950/88 text-xs text-neutral-100 shadow-2xl backdrop-blur-xl {className}"
+			: 'left-3'} z-20 flex w-64 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-white/12 bg-neutral-950/88 text-xs text-neutral-100 shadow-2xl backdrop-blur-xl sm:w-72 {className}"
 		aria-label="Universal Scene Graph Inspector"
 	>
 		<!-- Telemetry Grid -->

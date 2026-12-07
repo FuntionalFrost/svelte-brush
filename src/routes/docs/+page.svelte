@@ -255,7 +255,7 @@ physics.setBackend(createRapierBackend({ gravity: [0, -9.81, 0], floorY: -1.25 }
 				</nav>
 			</aside>
 
-			<div>
+			<div class="min-w-0">
 				<Callout type="info" title="Zero Runtime UI Dependencies">
 					<code>svelte-brush</code> ships self-contained components bundled via
 					<code>@sveltejs/package</code> into <code>dist/</code> with full TypeScript declarations and
@@ -263,12 +263,12 @@ physics.setBackend(createRapierBackend({ gravity: [0, -9.81, 0], floorY: -1.25 }
 				</Callout>
 
 				<div id="quick-start" class="mt-8 grid scroll-mt-20 gap-6 lg:grid-cols-2">
-					<Card variant="outline" padding="md">
+					<Card variant="outline" padding="md" class="min-w-0">
 						<h2 class="mb-3 text-lg font-bold">Installation</h2>
 						<CodeBlock code={installCode} language="bash" filename="Terminal" />
 					</Card>
 
-					<Card id="entry-points" variant="outline" padding="md" class="scroll-mt-20">
+					<Card id="entry-points" variant="outline" padding="md" class="min-w-0 scroll-mt-20">
 						<h2 class="mb-3 text-lg font-bold">Package Entry Points</h2>
 						<div class="space-y-2.5">
 							{#each entryPoints as item (item.pkg)}
@@ -286,12 +286,12 @@ physics.setBackend(createRapierBackend({ gravity: [0, -9.81, 0], floorY: -1.25 }
 				</div>
 
 				<div class="mt-8 grid gap-6 lg:grid-cols-2">
-					<Card variant="outline" padding="md">
+					<Card variant="outline" padding="md" class="min-w-0">
 						<h2 class="mb-3 text-lg font-bold">Native Engine Bridge + Physics Example</h2>
 						<CodeBlock code={nativeBridgeCode} language="svelte" filename="NativeScene.svelte" />
 					</Card>
 
-					<Card variant="outline" padding="md">
+					<Card variant="outline" padding="md" class="min-w-0">
 						<h2 class="mb-3 text-lg font-bold">SvelteKit Streaming Asset Loader</h2>
 						<CodeBlock code={kitLoaderCode} language="typescript" filename="+page.ts" />
 					</Card>
@@ -404,7 +404,7 @@ physics.setBackend(createRapierBackend({ gravity: [0, -9.81, 0], floorY: -1.25 }
 										or inspect live WebGPU/WebGL2 native runtime parity on the Demos route.
 									</p>
 								</div>
-								<div class="flex gap-2">
+								<div class="flex flex-wrap gap-2">
 									<Button href="/examples" size="sm" variant="soft">Examples &amp; Recipes</Button>
 									<Button href="/demos" size="sm" variant="outline">Open Live Native Demos</Button>
 								</div>

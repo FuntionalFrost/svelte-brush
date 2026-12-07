@@ -156,7 +156,12 @@ pnpm dev`;
 		}
 	}
 
+	let inspectorOpen = $state(true);
+
 	onMount(() => {
+		if (window.innerWidth < 640) {
+			inspectorOpen = false;
+		}
 		void loadEngineAdapter(activeEngine);
 	});
 
@@ -395,7 +400,7 @@ pnpm dev`;
 						{/if}
 					{/if}
 
-					<Inspector open={true} />
+					<Inspector bind:open={inspectorOpen} />
 				</Stage>
 			{/key}
 		{:else}
@@ -438,7 +443,7 @@ pnpm dev`;
 		</div>
 
 		<div class="mt-10 grid gap-6 lg:grid-cols-2">
-			<Card variant="outline" padding="md">
+			<Card variant="outline" padding="md" class="min-w-0">
 				<h2 class="mb-3 text-lg font-bold">Engine Adapter Wiring ({activeEngine})</h2>
 				<CodeBlock
 					code={engineSnippets[activeEngine]}
@@ -447,8 +452,8 @@ pnpm dev`;
 				/>
 			</Card>
 
-			<Card variant="outline" padding="md" id="starter-template">
-				<div class="mb-3 flex items-center justify-between">
+			<Card variant="outline" padding="md" id="starter-template" class="min-w-0">
+				<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
 					<h2 class="text-lg font-bold">Official SvelteKit Starter Template</h2>
 					<Badge size="xs" variant="soft" color="success">templates/sveltekit-starter</Badge>
 				</div>

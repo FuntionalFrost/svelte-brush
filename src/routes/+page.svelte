@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import {
 		Badge,
 		Button,
@@ -75,6 +76,12 @@
 	let liveRuntimeAdapters = $state<Partial<Record<EngineId, RenderAdapter>>>({});
 	let showHudLayer = $state(true);
 	let inspectorOpen = $state(true);
+
+	onMount(() => {
+		if (window.innerWidth < 640) {
+			inspectorOpen = false;
+		}
+	});
 	let computeMode = $state<ComputeMode>('galaxy');
 	let activeShaderKey = $state<'hologram' | 'plasma' | 'fresnel'>('hologram');
 	let spinBoost = $state(false);
@@ -510,12 +517,17 @@ ${closeScriptTag}
 		<!-- Studio Control Bar -->
 		<Card variant="outline" padding="sm" class="mb-4">
 			<div class="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-				<div class="flex flex-wrap items-center gap-4">
-					<div>
+				<div class="flex min-w-0 flex-wrap items-center gap-4">
+					<div class="max-w-full min-w-0">
 						<div class="mb-1 text-[11px] font-semibold tracking-wide text-neutral-500 uppercase">
 							Active Render Adapter
 						</div>
-						<Tabs items={engineTabs} bind:value={activeEngine} variant="segmented" />
+						<Tabs
+							items={engineTabs}
+							bind:value={activeEngine}
+							variant="segmented"
+							ui={{ list: 'flex-wrap justify-start' }}
+						/>
 					</div>
 
 					<div class="min-w-44">
@@ -550,7 +562,7 @@ ${closeScriptTag}
 						</span>
 					</div>
 
-					<div class="flex items-center gap-1.5">
+					<div class="flex flex-wrap items-center gap-1.5">
 						<Button
 							size="xs"
 							variant={liveGpuMode ? 'solid' : 'outline'}
@@ -1059,50 +1071,52 @@ ${closeScriptTag}
 		</div>
 
 		<!-- Engine WebGPU Table -->
-		<Card variant="outline" padding="none" class="mb-8 overflow-x-auto">
-			<table class="w-full text-left text-xs sm:text-sm">
-				<thead
-					class="border-b border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900/70"
-				>
-					<tr>
-						<th class="px-4 py-3 font-semibold">Engine</th>
-						<th class="px-4 py-3 font-semibold">WebGPU Initialization</th>
-						<th class="px-4 py-3 font-semibold">Fallback &amp; USSG Abstraction</th>
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
-					<tr>
-						<td class="px-4 py-3 font-semibold">Babylon.js 9.0</td>
-						<td class="px-4 py-3 font-mono text-xs">
-							const e = new WebGPUEngine(canvas); await e.initAsync();
-						</td>
-						<td class="px-4 py-3 text-neutral-600 dark:text-neutral-300">
-							USSG probes <code>WebGPUEngine.IsSupportedAsync</code> before instantiation and swaps
-							to <code>Engine</code> (WebGL2) transparently.
-						</td>
-					</tr>
-					<tr>
-						<td class="px-4 py-3 font-semibold">PixiJS v8.23+</td>
-						<td class="px-4 py-3 font-mono text-xs">
-							await app.init(&#123; preference: 'webgpu', gpuDevice &#125;)
-						</td>
-						<td class="px-4 py-3 text-neutral-600 dark:text-neutral-300">
-							Forces <code>preference: 'webgpu'</code>, shares parent <code>GPUDevice</code>, and
-							maps shaders to dual <code>gpu</code> (WGSL) / <code>gl</code> (GLSL).
-						</td>
-					</tr>
-					<tr>
-						<td class="px-4 py-3 font-semibold">Three.js</td>
-						<td class="px-4 py-3 font-mono text-xs">
-							const r = new WebGPURenderer(); await r.init();
-						</td>
-						<td class="px-4 py-3 text-neutral-600 dark:text-neutral-300">
-							Falls back to WebGL2 internally and routes <code>defineShader()</code> through TSL when
-							compiling node materials.
-						</td>
-					</tr>
-				</tbody>
-			</table>
+		<Card variant="outline" padding="none" class="mb-8 min-w-0 overflow-hidden">
+			<div class="w-full overflow-x-auto">
+				<table class="w-full text-left text-xs sm:text-sm">
+					<thead
+						class="border-b border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900/70"
+					>
+						<tr>
+							<th class="px-4 py-3 font-semibold">Engine</th>
+							<th class="px-4 py-3 font-semibold">WebGPU Initialization</th>
+							<th class="px-4 py-3 font-semibold">Fallback &amp; USSG Abstraction</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+						<tr>
+							<td class="px-4 py-3 font-semibold">Babylon.js 9.0</td>
+							<td class="px-4 py-3 font-mono text-xs">
+								const e = new WebGPUEngine(canvas); await e.initAsync();
+							</td>
+							<td class="px-4 py-3 text-neutral-600 dark:text-neutral-300">
+								USSG probes <code>WebGPUEngine.IsSupportedAsync</code> before instantiation and
+								swaps to <code>Engine</code> (WebGL2) transparently.
+							</td>
+						</tr>
+						<tr>
+							<td class="px-4 py-3 font-semibold">PixiJS v8.23+</td>
+							<td class="px-4 py-3 font-mono text-xs">
+								await app.init(&#123; preference: 'webgpu', gpuDevice &#125;)
+							</td>
+							<td class="px-4 py-3 text-neutral-600 dark:text-neutral-300">
+								Forces <code>preference: 'webgpu'</code>, shares parent <code>GPUDevice</code>, and
+								maps shaders to dual <code>gpu</code> (WGSL) / <code>gl</code> (GLSL).
+							</td>
+						</tr>
+						<tr>
+							<td class="px-4 py-3 font-semibold">Three.js</td>
+							<td class="px-4 py-3 font-mono text-xs">
+								const r = new WebGPURenderer(); await r.init();
+							</td>
+							<td class="px-4 py-3 text-neutral-600 dark:text-neutral-300">
+								Falls back to WebGL2 internally and routes <code>defineShader()</code> through TSL when
+								compiling node materials.
+							</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
 		</Card>
 
 		<!-- Interactive Dual Shader Inspector -->
@@ -1110,10 +1124,10 @@ ${closeScriptTag}
 			<Card
 				variant="outline"
 				padding="md"
-				ui={{ root: 'flex flex-col', body: 'flex flex-1 flex-col' }}
+				ui={{ root: 'min-w-0 flex flex-col', body: 'min-w-0 flex flex-1 flex-col' }}
 			>
 				<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-					<div>
+					<div class="min-w-0">
 						<h3 class="text-base font-bold">Engine-Agnostic Shader Compiler</h3>
 						<p class="text-xs text-neutral-500">
 							Adapts output dynamically to the active Studio engine &amp; backend ({resolvedShaderOutput.targetFormat}).
@@ -1123,8 +1137,10 @@ ${closeScriptTag}
 						>{resolvedShaderOutput.language.toUpperCase()}</Badge
 					>
 				</div>
-				<Tabs items={shaderTabs} bind:value={activeShaderKey} variant="pill" class="mb-3" />
-				<div class="flex-1">
+				<div class="mb-3 max-w-full overflow-x-auto">
+					<Tabs items={shaderTabs} bind:value={activeShaderKey} variant="pill" />
+				</div>
+				<div class="min-w-0 flex-1">
 					<CodeBlock
 						code={resolvedShaderOutput.code}
 						language="rust"
@@ -1137,10 +1153,10 @@ ${closeScriptTag}
 			<Card
 				variant="outline"
 				padding="md"
-				ui={{ root: 'flex flex-col', body: 'flex flex-1 flex-col' }}
+				ui={{ root: 'min-w-0 flex flex-col', body: 'min-w-0 flex flex-1 flex-col' }}
 			>
-				<div class="mb-3 flex items-center justify-between">
-					<div>
+				<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+					<div class="min-w-0">
 						<h3 class="text-base font-bold">Declarative &lt;Compute&gt; Pipeline</h3>
 						<p class="text-xs text-neutral-500">
 							Binds WGSL compute kernels directly into the unified <code>useTick</code> scheduler.
@@ -1148,7 +1164,7 @@ ${closeScriptTag}
 					</div>
 					<Badge size="xs" color="success" variant="soft">@workgroup_size(64)</Badge>
 				</div>
-				<div class="max-h-80 flex-1 overflow-y-auto">
+				<div class="max-h-80 min-w-0 flex-1 overflow-y-auto">
 					<CodeBlock code={BOIDS_COMPUTE_WGSL} language="rust" filename="boids-compute.wgsl" />
 				</div>
 			</Card>
@@ -1204,7 +1220,7 @@ ${closeScriptTag}
 			<Card
 				variant="outline"
 				padding="sm"
-				ui={{ root: 'flex flex-col', body: 'flex flex-1 flex-col' }}
+				ui={{ root: 'min-w-0 flex flex-col', body: 'min-w-0 flex flex-1 flex-col' }}
 			>
 				<div class="mb-2 text-xs font-semibold text-neutral-500 uppercase">
 					Input: Legacy Threlte (@threlte/core)
@@ -1213,11 +1229,13 @@ ${closeScriptTag}
 					bind:value={threlteInput}
 					aria-label="Threlte source code input"
 					rows={17}
-					class="min-h-80 w-full flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-900 focus:ring-2 focus:ring-primary-500 focus:outline-none dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100"
+					class="min-h-80 w-full min-w-0 flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-900 focus:ring-2 focus:ring-primary-500 focus:outline-none dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100"
 				></textarea>
 			</Card>
 
-			<div class="h-full [&>div]:my-0 [&>div]:flex [&>div]:h-full [&>div]:flex-col">
+			<div
+				class="h-full min-w-0 [&>div]:my-0 [&>div]:flex [&>div]:h-full [&>div]:min-w-0 [&>div]:flex-col"
+			>
 				<CodeBlock
 					code={codemodResult.code}
 					language="svelte"
@@ -1228,53 +1246,55 @@ ${closeScriptTag}
 		</div>
 
 		<!-- Feature Comparison Matrix -->
-		<Card variant="outline" padding="none" class="overflow-x-auto">
-			<table class="w-full text-left text-xs sm:text-sm">
-				<thead
-					class="border-b border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900/70"
-				>
-					<tr>
-						<th class="px-4 py-3 font-semibold">Capability</th>
-						<th class="px-4 py-3 font-semibold text-primary-600 dark:text-primary-400">
-							svelte-brush (USSG)
-						</th>
-						<th class="px-4 py-3 font-semibold">Threlte</th>
-						<th class="px-4 py-3 font-semibold">svelte-pixi</th>
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
-					<tr>
-						<td class="px-4 py-2.5 font-medium">Supported Engines</td>
-						<td class="px-4 py-2.5">Babylon 9.0, Pixi v8, Three.js</td>
-						<td class="px-4 py-2.5 text-neutral-500">Three.js only</td>
-						<td class="px-4 py-2.5 text-neutral-500">PixiJS only</td>
-					</tr>
-					<tr>
-						<td class="px-4 py-2.5 font-medium">Hybrid 2D HUD + 3D World</td>
-						<td class="px-4 py-2.5">Shared GPUDevice / Overlay Canvas + 2D Pointer Block</td>
-						<td class="px-4 py-2.5 text-neutral-500">DOM overlay / separate canvas</td>
-						<td class="px-4 py-2.5 text-neutral-500">2D focused</td>
-					</tr>
-					<tr>
-						<td class="px-4 py-2.5 font-medium">WebGPU + Compute Shaders</td>
-						<td class="px-4 py-2.5">&lt;Stage backend="auto"&gt; + &lt;Compute&gt;</td>
-						<td class="px-4 py-2.5 text-neutral-500">Manual WebGPURenderer setup</td>
-						<td class="px-4 py-2.5 text-neutral-500">Manual shader setup</td>
-					</tr>
-					<tr>
-						<td class="px-4 py-2.5 font-medium">Zero-Leak HMR Disposal</td>
-						<td class="px-4 py-2.5">Automatic ResourceRegistry + live canvas</td>
-						<td class="px-4 py-2.5 text-neutral-500">Manual dispose rules</td>
-						<td class="px-4 py-2.5 text-neutral-500">Manual destroy</td>
-					</tr>
-					<tr>
-						<td class="px-4 py-2.5 font-medium">Built-in DevTools Overlay</td>
-						<td class="px-4 py-2.5">Universal &lt;Inspector /&gt; across engines</td>
-						<td class="px-4 py-2.5 text-neutral-500">External browser extension</td>
-						<td class="px-4 py-2.5 text-neutral-500">External browser extension</td>
-					</tr>
-				</tbody>
-			</table>
+		<Card variant="outline" padding="none" class="min-w-0 overflow-hidden">
+			<div class="w-full overflow-x-auto">
+				<table class="w-full text-left text-xs sm:text-sm">
+					<thead
+						class="border-b border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900/70"
+					>
+						<tr>
+							<th class="px-4 py-3 font-semibold">Capability</th>
+							<th class="px-4 py-3 font-semibold text-primary-600 dark:text-primary-400">
+								svelte-brush (USSG)
+							</th>
+							<th class="px-4 py-3 font-semibold">Threlte</th>
+							<th class="px-4 py-3 font-semibold">svelte-pixi</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-neutral-200 dark:divide-neutral-800">
+						<tr>
+							<td class="px-4 py-2.5 font-medium">Supported Engines</td>
+							<td class="px-4 py-2.5">Babylon 9.0, Pixi v8, Three.js</td>
+							<td class="px-4 py-2.5 text-neutral-500">Three.js only</td>
+							<td class="px-4 py-2.5 text-neutral-500">PixiJS only</td>
+						</tr>
+						<tr>
+							<td class="px-4 py-2.5 font-medium">Hybrid 2D HUD + 3D World</td>
+							<td class="px-4 py-2.5">Shared GPUDevice / Overlay Canvas + 2D Pointer Block</td>
+							<td class="px-4 py-2.5 text-neutral-500">DOM overlay / separate canvas</td>
+							<td class="px-4 py-2.5 text-neutral-500">2D focused</td>
+						</tr>
+						<tr>
+							<td class="px-4 py-2.5 font-medium">WebGPU + Compute Shaders</td>
+							<td class="px-4 py-2.5">&lt;Stage backend="auto"&gt; + &lt;Compute&gt;</td>
+							<td class="px-4 py-2.5 text-neutral-500">Manual WebGPURenderer setup</td>
+							<td class="px-4 py-2.5 text-neutral-500">Manual shader setup</td>
+						</tr>
+						<tr>
+							<td class="px-4 py-2.5 font-medium">Zero-Leak HMR Disposal</td>
+							<td class="px-4 py-2.5">Automatic ResourceRegistry + live canvas</td>
+							<td class="px-4 py-2.5 text-neutral-500">Manual dispose rules</td>
+							<td class="px-4 py-2.5 text-neutral-500">Manual destroy</td>
+						</tr>
+						<tr>
+							<td class="px-4 py-2.5 font-medium">Built-in DevTools Overlay</td>
+							<td class="px-4 py-2.5">Universal &lt;Inspector /&gt; across engines</td>
+							<td class="px-4 py-2.5 text-neutral-500">External browser extension</td>
+							<td class="px-4 py-2.5 text-neutral-500">External browser extension</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
 		</Card>
 	</Container>
 </section>
@@ -1283,7 +1303,7 @@ ${closeScriptTag}
 <section id="kit-pipeline" class="py-14">
 	<Container size="2xl">
 		<div class="mb-12 grid gap-8 lg:grid-cols-2">
-			<Card variant="outline" padding="md">
+			<Card variant="outline" padding="md" class="min-w-0">
 				<div class="mb-4 flex items-center justify-between">
 					<div>
 						<Badge size="xs" variant="soft" color="primary">svelte-brush/kit</Badge>
@@ -1358,8 +1378,8 @@ ${closeScriptTag}
 				</div>
 			</Card>
 
-			<Card variant="outline" padding="md">
-				<div class="mb-3 flex items-center justify-between">
+			<Card variant="outline" padding="md" class="min-w-0">
+				<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
 					<div>
 						<Badge size="xs" variant="soft" color="success">Zero SSR Friction</Badge>
 						<h3 class="mt-1 text-xl font-bold">Server-Safe Scene Serialization</h3>
@@ -1371,7 +1391,7 @@ ${closeScriptTag}
 					wrappers required. <code>serializeSceneForSSR()</code> produces deterministic metadata on the
 					server while client hydration initializes WebGPU asynchronously.
 				</p>
-				<div class="max-h-96 overflow-y-auto">
+				<div class="max-h-96 min-w-0 overflow-y-auto">
 					<CodeBlock
 						code={JSON.stringify(data.ssrSceneSnapshot, null, 2).replace(
 							/\[\s+(-?\d+(?:\.\d+)?),\s+(-?\d+(?:\.\d+)?),\s+(-?\d+(?:\.\d+)?)\s+\]/g,

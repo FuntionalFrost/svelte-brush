@@ -61,7 +61,7 @@
 		const fov = cam?.props.fov ?? 48;
 		const proj = projectWorldToScreen(worldPos, stage.orbit, width, height, fov);
 
-		if (!proj) {
+		if (!proj || proj.x < 12 || proj.x > width - 12 || proj.y < 12 || proj.y > height - 12) {
 			el.style.opacity = '0';
 			el.style.pointerEvents = 'none';
 			return;

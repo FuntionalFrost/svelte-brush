@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import {
 		Badge,
 		Button,
@@ -45,12 +46,19 @@
 
 	let activeRecipe = $state<RecipeId>('configurator');
 	let showCode = $state(true);
+	let inspectorOpen = $state(true);
+
+	onMount(() => {
+		if (window.innerWidth < 640) {
+			inspectorOpen = false;
+		}
+	});
 
 	// Recipe 1: Product Configurator state
 	let configStage = $state<StageController | null>(null);
 	let coreColor = $state('#38bdf8');
 	let ringSpin = $state(0.75);
-	let beaconPos = $state<Vec3>([1.65, 1.15, 0.25]);
+	let beaconPos = $state<Vec3>([1.15, 1.15, 0.25]);
 	let activeHotspot = $state('Core Reactor');
 
 	// Recipe 3: Swarm state
@@ -340,7 +348,7 @@
 						</span>
 					</Html>
 				</Mesh>
-				<Inspector open={true} gizmos={true} />
+				<Inspector bind:open={inspectorOpen} gizmos={true} />
 			</Stage>
 			<div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
 				<span class="text-neutral-500">Material Finish:</span>
@@ -393,7 +401,7 @@
 						subtext="Blocks 3D Raycasts Behind"
 					/>
 				</Layer>
-				<Inspector open={true} />
+				<Inspector bind:open={inspectorOpen} />
 			</Stage>
 		{:else if activeRecipe === 'swarm'}
 			<Stage adapter={threeAdapter} backend="auto" height={500}>
@@ -409,12 +417,12 @@
 				/>
 				<Line name="Orbit Guide" points={orbitGuidePoints} color="#818cf8" dashed closed />
 				<Text text="Compute → InstancedMesh" subtext="48 Batched Nodes" position={[0, 2.0, 0]} />
-				<Inspector open={true} />
+				<Inspector bind:open={inspectorOpen} />
 			</Stage>
 		{:else}
 			<div class="grid gap-4 lg:grid-cols-2">
 				{#each [parityThreeAdapter, parityBabylonAdapter] as engAdapter (engAdapter)}
-					<Card variant="outline" padding="sm">
+					<Card variant="outline" padding="sm" class="min-w-0">
 						<div class="mb-2 flex items-center justify-between text-xs font-semibold">
 							<span>{engAdapter.label}</span>
 							<Badge size="xs" variant="soft" color={parityReady ? 'success' : 'neutral'}>
