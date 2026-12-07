@@ -28,6 +28,9 @@
 		Camera,
 		Compute,
 		createAssetStore,
+		createBabylonAdapter,
+		createPixiAdapter,
+		createThreeAdapter,
 		detectWebGPUCapability,
 		FRESNEL_SHIELD_SHADER,
 		Group,
@@ -47,12 +50,15 @@
 		Text,
 		threeAdapter,
 		type BackendPreference,
+		type BabylonRuntimeNamespace,
 		type CollisionEvent,
 		type ComputeMode,
 		type EngineId,
 		type GeometryKind,
+		type PixiRuntimeNamespace,
 		type RenderAdapter,
 		type StageController,
+		type ThreeRuntimeNamespace,
 		type USSGPointerEvent,
 		type Vec3
 	} from '#lib';
@@ -64,6 +70,9 @@
 	let activeEngine = $state<EngineId>('babylon');
 	let backendPref = $state<BackendPreference>('auto');
 	let forceFallback = $state(false);
+	let liveGpuMode = $state(false);
+	let liveGpuLoading = $state(false);
+	let liveRuntimeAdapters = $state<Partial<Record<EngineId, RenderAdapter>>>({});
 	let showHudLayer = $state(true);
 	let inspectorOpen = $state(true);
 	let computeMode = $state<ComputeMode>('galaxy');
@@ -109,7 +118,77 @@
 		three: threeAdapter
 	};
 
-	let currentAdapter = $derived(adapterMap[activeEngine]);
+	let currentAdapter = $derived(
+		liveGpuMode
+			? (liveRuntimeAdapters[activeEngine] ?? adapterMap[activeEngine])
+			: adapterMap[activeEngine]
+	);
+
+	async function toggleHeroLiveGpu() {
+		if (liveGpuMode) {
+			liveGpuMode = false;
+			return;
+		}
+		liveGpuLoading = true;
+		try {
+			if (!liveRuntimeAdapters[activeEngine]) {
+				if (activeEngine === 'three') {
+					const mod = await import('three');
+					liveRuntimeAdapters = {
+						...liveRuntimeAdapters,
+						three: createThreeAdapter({ runtime: mod as unknown as ThreeRuntimeNamespace })
+					};
+				} else if (activeEngine === 'pixi') {
+					const mod = await import('pixi.js');
+					liveRuntimeAdapters = {
+						...liveRuntimeAdapters,
+						pixi: createPixiAdapter({ runtime: mod as unknown as PixiRuntimeNamespace })
+					};
+				} else {
+					const mod = await import('@babylonjs/core');
+					liveRuntimeAdapters = {
+						...liveRuntimeAdapters,
+						babylon: createBabylonAdapter({ runtime: mod as unknown as BabylonRuntimeNamespace })
+					};
+				}
+			}
+			liveGpuMode = true;
+		} finally {
+			liveGpuLoading = false;
+		}
+	}
+
+	$effect(() => {
+		if (!liveGpuMode) return;
+		const engine = activeEngine;
+		if (liveRuntimeAdapters[engine]) return;
+		void (async () => {
+			liveGpuLoading = true;
+			try {
+				if (engine === 'three') {
+					const mod = await import('three');
+					liveRuntimeAdapters = {
+						...liveRuntimeAdapters,
+						three: createThreeAdapter({ runtime: mod as unknown as ThreeRuntimeNamespace })
+					};
+				} else if (engine === 'pixi') {
+					const mod = await import('pixi.js');
+					liveRuntimeAdapters = {
+						...liveRuntimeAdapters,
+						pixi: createPixiAdapter({ runtime: mod as unknown as PixiRuntimeNamespace })
+					};
+				} else {
+					const mod = await import('@babylonjs/core');
+					liveRuntimeAdapters = {
+						...liveRuntimeAdapters,
+						babylon: createBabylonAdapter({ runtime: mod as unknown as BabylonRuntimeNamespace })
+					};
+				}
+			} finally {
+				liveGpuLoading = false;
+			}
+		})();
+	});
 
 	let engineAccent = $derived(
 		activeEngine === 'babylon' ? '#fb923c' : activeEngine === 'pixi' ? '#f472b6' : '#38bdf8'
@@ -339,36 +418,34 @@ ${closeScriptTag}
 	// --- 4-Phase Roadmap ---
 	const roadmapSteps: StepGuideItem[] = [
 		{
-			title: 'Phase 1 — svelte-brush/core (Adapter & Runes Engine)',
-			badge: 'Implemented',
+			title: 'Phase 1 — svelte-brush/core, Physics & Escape Hatches',
+			badge: 'v0.5.0 Shipped',
 			description:
-				'RenderAdapter contract, async WebGPU-safe StageController context, priority-ordered FrameScheduler (useTick, useSpring, useTransform), and zero-leak HMR ResourceRegistry.',
-			code: `const id = stage.registerNode({ type: 'mesh', name: 'Core', engine: 'babylon', ... });
-// Guaranteed .dispose() / .destroy() on Svelte 5 $effect teardown`,
-			language: 'typescript'
+				'RenderAdapter contract, async StageController, FrameScheduler (useTick, useSpring, useCamera), PhysicsWorld + svelte-brush/rapier WASM backend, and Layer 1 bind:ref / args / oncreate escape hatches.',
+			code: `<Three.SpotLight args={['#fff', 2]} penumbra={0.4} bind:ref={spot} />`,
+			language: 'svelte'
 		},
 		{
-			title: 'Phase 2 — svelte-brush/babylon & svelte-brush/pixi',
-			badge: 'Implemented',
+			title: 'Phase 2 — Multi-Engine Adapters & PBR / Instancing',
+			badge: 'v0.5.0 Shipped',
 			description:
-				'Babylon.js 9.0+ WebGPUEngine adapter with automatic Svelte Context scene injection plus PixiJS v8.23+ hybrid 2D/@pixi/3d adapter with Pass-2 HUD pointer occlusion.',
-			code: `injectBabylonScene(BABYLON.MeshBuilder.CreateBox, ['box', opts], activeScene);
-// + Pixi v8 dual { gpu: wgsl, gl: glsl } shader compiler`,
-			language: 'typescript'
+				'Babylon.js 9.0+, PixiJS v8.23+, and Three.js adapters with real GPUDevice extraction, Pass-2 Pixi HUD overlays, PBR texture maps, <InstancedMesh>, <Html>, <Environment>, <Line>, and <PostProcess>.',
+			code: `<InstancedMesh count={48} computeSource="galaxy-field" />`,
+			language: 'svelte'
 		},
 		{
-			title: 'Phase 3 — svelte-brush/three & Threlte Migration Codemod',
-			badge: 'Implemented',
+			title: 'Phase 3 — Interactive Recipes, Live GPU Studio & Codemod',
+			badge: 'v0.5.0 Shipped',
 			description:
-				'Three.js WebGPURenderer + TSL compilation alongside a deterministic codemod converting <Canvas> and <T.*> components into cross-engine USSG primitives.',
+				'Editable Threlte-to-USSG codemod, hero Live GPU runtime switcher, /demos live WebGPU/WebGL2 engines, and /examples recipes for configurators, swarms, and dual-engine parity.',
 			code: `const { code, stats } = migrateThrelteCode(threlteSource);`,
 			language: 'typescript'
 		},
 		{
-			title: 'Phase 4 — svelte-brush/kit (SvelteKit 3 Asset & SSR Pipeline)',
-			badge: 'Implemented',
+			title: 'Phase 4 — Inspector Gizmos & svelte-brush/kit',
+			badge: 'v0.5.0 Shipped',
 			description:
-				'Route-aware preloadSceneAssets() inside +page.ts load functions, reactive asset.progress runes surviving goto(), WebGPU capability detection, and SSR-safe scene serialization.',
+				'Viewport 3D axis gizmos, physics play/pause/step, Scene JSON export, plus SvelteKit 3 preloadSceneAssets(), WebGPU detection, and SSR scene serialization.',
 			code: `export const load = async () => ({
   preloadedBundle: await preloadSceneAssets(manifest)
 });`,
@@ -474,6 +551,20 @@ ${closeScriptTag}
 					</div>
 
 					<div class="flex items-center gap-1.5">
+						<Button
+							size="xs"
+							variant={liveGpuMode ? 'solid' : 'outline'}
+							color={liveGpuMode ? 'success' : 'primary'}
+							disabled={liveGpuLoading}
+							onclick={() => void toggleHeroLiveGpu()}
+						>
+							{liveGpuLoading
+								? 'Loading GPU Runtime...'
+								: liveGpuMode
+									? 'Live GPU: ON'
+									: 'Upgrade to Live GPU'}
+						</Button>
+						<Button size="xs" variant="soft" color="neutral" href="/examples">Examples</Button>
 						<Button size="xs" variant="soft" color="primary" onclick={spawnSatellite}>
 							<Icon name="plus" size="xs" class="mr-1" />
 							Drop RigidBody
@@ -580,192 +671,199 @@ ${closeScriptTag}
 		</Card>
 
 		<!-- Live Multi-Engine Stage -->
-		<Stage
-			adapter={currentAdapter}
-			backend={backendPref}
-			{forceFallback}
-			sharedDevice={true}
-			background="#060a14"
-			height={540}
-			physics={{
-				enabled: physicsEnabled,
-				restitution,
-				fluidEnabled,
-				fluidLevel,
-				fluidDensity: Number((buoyancyScale * 1.4).toFixed(2))
-			}}
-			onready={(stage) => (stageRef = stage)}
-			onnodeclick={handleStageNodeClick}
-		>
-			{#snippet fallback({ reason })}
-				<Callout type="warning" title="WebGL2 Fallback Snippet Active" class="my-0 shadow-xl">
-					{reason}. <code>&lt;Compute&gt;</code> automatically scaled particle workgroups while keeping
-					all scene nodes mounted.
-				</Callout>
-			{/snippet}
+		{#key currentAdapter}
+			<Stage
+				adapter={currentAdapter}
+				backend={liveGpuMode && activeEngine !== 'babylon' ? 'webgl2' : backendPref}
+				{forceFallback}
+				sharedDevice={true}
+				background="#060a14"
+				height={540}
+				physics={{
+					enabled: physicsEnabled,
+					restitution,
+					fluidEnabled,
+					fluidLevel,
+					fluidDensity: Number((buoyancyScale * 1.4).toFixed(2))
+				}}
+				onready={(stage) => (stageRef = stage)}
+				onnodeclick={handleStageNodeClick}
+			>
+				{#snippet fallback({ reason })}
+					<Callout type="warning" title="WebGL2 Fallback Snippet Active" class="my-0 shadow-xl">
+						{reason}. <code>&lt;Compute&gt;</code> automatically scaled particle workgroups while keeping
+						all scene nodes mounted.
+					</Callout>
+				{/snippet}
 
-			<Camera type="orbit" fov={48} position={[0, 2.2, 6.4]} />
-			<Light type="hemispheric" intensity={1.15} position={[3, 5, 4]} />
-			<Text
-				name="3D Stage Label"
-				text="USSG WebGPU Stage"
-				subtext="Shared Device · Physics + Compute"
-				position={[0, 2.25, 0]}
-				color={engineAccent}
-			/>
-			<Asset
-				key="core-icosahedron"
-				url="/assets/models/core-reactor.glb"
-				kind="gltf"
-				name="Preloaded Reactor GLB"
-				geometry="icosahedron"
-				position={[2.05, 0.55, 0.55]}
-				scale={0.58}
-				color="#38bdf8"
-			/>
-
-			<Compute
-				mode={computeMode}
-				particles={440}
-				color={engineAccent}
-				speed={spinBoost ? 2.1 : 1}
-			/>
-
-			<Group name="Quantum Assembly" autoRotate={true} rotationSpeed={spinBoost ? 0.85 : 0.25}>
-				<Mesh
-					name="Quantum Core"
-					geometry="icosahedron"
-					position={[0, 0.2, 0]}
-					scale={1.15}
+				<Camera type="orbit" fov={48} position={[0, 2.2, 6.4]} />
+				<Light type="hemispheric" intensity={1.15} position={[3, 5, 4]} />
+				<Text
+					name="3D Stage Label"
+					text="USSG WebGPU Stage"
+					subtext="Shared Device · Physics + Compute"
+					position={[0, 2.25, 0]}
 					color={engineAccent}
-					shader={activeShader}
-					autoRotate={true}
-					rotationSpeed={spinBoost ? 1.8 : 0.75}
 				/>
-				<Mesh
-					name="Orbital Ring"
-					geometry="torus"
-					position={[0, 0.2, 0]}
-					rotation={[1.05, 0.35, 0]}
-					scale={1.45}
+				<Asset
+					key="core-icosahedron"
+					url="/assets/models/core-reactor.glb"
+					kind="gltf"
+					name="Preloaded Reactor GLB"
+					geometry="icosahedron"
+					position={[2.05, 0.55, 0.55]}
+					scale={0.58}
 					color="#38bdf8"
-					wireframe={true}
-					autoRotate={true}
-					rotationSpeed={spinBoost ? 1.4 : 0.55}
 				/>
-				<Babylon.Sphere
-					name="Babylon.Sphere (Auto Scene)"
-					position={[-1.95, 0.5, 0.55]}
-					scale={0.62}
-					color="#fb923c"
-					autoRotate={true}
-					rotationSpeed={0.9}
-				/>
-			</Group>
 
-			<!-- RigidBody Elasticity, Buoyancy & Collision Bodies -->
-			<RigidBody
-				name="Elastic Sphere"
-				bodyType="dynamic"
-				collider="sphere"
-				geometry="sphere"
-				position={[-1.45, 2.05, 0.45]}
-				velocity={[1.15, 0.35, -0.35]}
-				scale={0.62}
-				{restitution}
-				buoyancy={0.95 * buoyancyScale}
-				color="#38bdf8"
-				oncollide={handleRigidBodyCollide}
-			/>
-			<RigidBody
-				name="Buoyant Crate"
-				bodyType="dynamic"
-				collider="box"
-				geometry="box"
-				position={[0.55, 1.35, 0.95]}
-				velocity={[-0.75, -0.2, -0.45]}
-				scale={0.72}
-				{restitution}
-				buoyancy={1.55 * buoyancyScale}
-				color="#10b981"
-				oncollide={handleRigidBodyCollide}
-			/>
-			<RigidBody
-				name="Tethered Hull"
-				bodyType="dynamic"
-				collider="hull"
-				geometry="icosahedron"
-				position={[1.55, 1.15, -0.85]}
-				velocity={[0.9, 0.15, 0.8]}
-				scale={0.68}
-				{restitution}
-				buoyancy={1.15 * buoyancyScale}
-				tetherTarget={[0.85, 2.0, -0.85]}
-				tetherStiffness={tetherEnabled ? 18 : 0}
-				color="#f59e0b"
-				oncollide={handleRigidBodyCollide}
-			/>
-			<RigidBody
-				name="Fixed Bumper Anvil"
-				bodyType="fixed"
-				collider="cylinder"
-				geometry="cylinder"
-				position={[0, -0.85, 0.25]}
-				scale={[0.95, 0.42, 0.95]}
-				restitution={Math.min(0.98, restitution + 0.08)}
-				buoyancy={0}
-				color="#64748b"
-				oncollide={handleRigidBodyCollide}
-			/>
-			<Joint
-				bodyA="Elastic Sphere"
-				bodyB="Buoyant Crate"
-				type="distance"
-				restLength={1.9}
-				stiffness={10}
-				enabled={tetherEnabled}
-			/>
-			{#each satellites as sat (sat.id)}
+				<Compute
+					mode={computeMode}
+					particles={440}
+					color={engineAccent}
+					speed={spinBoost ? 2.1 : 1}
+				/>
+
+				<Group name="Quantum Assembly" autoRotate={true} rotationSpeed={spinBoost ? 0.85 : 0.25}>
+					<Mesh
+						name="Quantum Core"
+						geometry="icosahedron"
+						position={[0, 0.2, 0]}
+						scale={1.15}
+						color={engineAccent}
+						shader={activeShader}
+						autoRotate={true}
+						rotationSpeed={spinBoost ? 1.8 : 0.75}
+					/>
+					<Mesh
+						name="Orbital Ring"
+						geometry="torus"
+						position={[0, 0.2, 0]}
+						rotation={[1.05, 0.35, 0]}
+						scale={1.45}
+						color="#38bdf8"
+						wireframe={true}
+						autoRotate={true}
+						rotationSpeed={spinBoost ? 1.4 : 0.55}
+					/>
+					<Babylon.Sphere
+						name="Babylon.Sphere (Auto Scene)"
+						position={[-1.95, 0.5, 0.55]}
+						scale={0.62}
+						color="#fb923c"
+						autoRotate={true}
+						rotationSpeed={0.9}
+					/>
+				</Group>
+
+				<!-- RigidBody Elasticity, Buoyancy & Collision Bodies -->
 				<RigidBody
-					name={sat.name}
+					name="Elastic Sphere"
 					bodyType="dynamic"
 					collider="sphere"
-					geometry={sat.geometry}
-					position={sat.position}
-					velocity={sat.velocity}
-					scale={0.64}
+					geometry="sphere"
+					position={[-1.45, 2.05, 0.45]}
+					velocity={[1.15, 0.35, -0.35]}
+					scale={0.62}
 					{restitution}
-					buoyancy={1.15 * buoyancyScale}
-					color={sat.color}
+					buoyancy={0.95 * buoyancyScale}
+					color="#38bdf8"
 					oncollide={handleRigidBodyCollide}
 				/>
-			{/each}
-
-			{#if showHudLayer}
-				<Layer adapter={pixiAdapter} mode="2d-hud" blockPointerEvents={true} name="Pixi v8 2D HUD">
-					<Sprite
-						name="HUD: Boost Reactor"
-						position={[16, 56, 0]}
-						size={[196, 68]}
-						color="#f472b6"
-						text={spinBoost ? 'Overdrive: ON (Click)' : 'Boost Spin (Pixi HUD)'}
-						subtext="Click tests 2D→3D block"
-						badge="Pass 2 · Blocks Raycast"
+				<RigidBody
+					name="Buoyant Crate"
+					bodyType="dynamic"
+					collider="box"
+					geometry="box"
+					position={[0.55, 1.35, 0.95]}
+					velocity={[-0.75, -0.2, -0.45]}
+					scale={0.72}
+					{restitution}
+					buoyancy={1.55 * buoyancyScale}
+					color="#10b981"
+					oncollide={handleRigidBodyCollide}
+				/>
+				<RigidBody
+					name="Tethered Hull"
+					bodyType="dynamic"
+					collider="hull"
+					geometry="icosahedron"
+					position={[1.55, 1.15, -0.85]}
+					velocity={[0.9, 0.15, 0.8]}
+					scale={0.68}
+					{restitution}
+					buoyancy={1.15 * buoyancyScale}
+					tetherTarget={[0.85, 2.0, -0.85]}
+					tetherStiffness={tetherEnabled ? 18 : 0}
+					color="#f59e0b"
+					oncollide={handleRigidBodyCollide}
+				/>
+				<RigidBody
+					name="Fixed Bumper Anvil"
+					bodyType="fixed"
+					collider="cylinder"
+					geometry="cylinder"
+					position={[0, -0.85, 0.25]}
+					scale={[0.95, 0.42, 0.95]}
+					restitution={Math.min(0.98, restitution + 0.08)}
+					buoyancy={0}
+					color="#64748b"
+					oncollide={handleRigidBodyCollide}
+				/>
+				<Joint
+					bodyA="Elastic Sphere"
+					bodyB="Buoyant Crate"
+					type="distance"
+					restLength={1.9}
+					stiffness={10}
+					enabled={tetherEnabled}
+				/>
+				{#each satellites as sat (sat.id)}
+					<RigidBody
+						name={sat.name}
+						bodyType="dynamic"
+						collider="sphere"
+						geometry={sat.geometry}
+						position={sat.position}
+						velocity={sat.velocity}
+						scale={0.64}
+						{restitution}
+						buoyancy={1.15 * buoyancyScale}
+						color={sat.color}
+						oncollide={handleRigidBodyCollide}
 					/>
-					<Sprite
-						name="HUD: Shared Device"
-						position={[16, 134, 0]}
-						size={[196, 64]}
-						color="#10b981"
-						text="Shared GPUDevice"
-						subtext="Drag background to orbit"
-						badge="60-120fps Unified Tick"
-					/>
-				</Layer>
-			{/if}
+				{/each}
 
-			<Inspector bind:open={inspectorOpen} />
-		</Stage>
+				{#if showHudLayer && !(liveGpuMode && activeEngine === 'pixi')}
+					<Layer
+						adapter={pixiAdapter}
+						mode="2d-hud"
+						blockPointerEvents={true}
+						name="Pixi v8 2D HUD"
+					>
+						<Sprite
+							name="HUD: Boost Reactor"
+							position={[16, 56, 0]}
+							size={[196, 68]}
+							color="#f472b6"
+							text={spinBoost ? 'Overdrive: ON (Click)' : 'Boost Spin (Pixi HUD)'}
+							subtext="Click tests 2D→3D block"
+							badge="Pass 2 · Blocks Raycast"
+						/>
+						<Sprite
+							name="HUD: Shared Device"
+							position={[16, 134, 0]}
+							size={[196, 64]}
+							color="#10b981"
+							text="Shared GPUDevice"
+							subtext="Drag background to orbit"
+							badge="60-120fps Unified Tick"
+						/>
+					</Layer>
+				{/if}
+
+				<Inspector bind:open={inspectorOpen} />
+			</Stage>
+		{/key}
 
 		<!-- Live Pointer Raycasting, RigidBody Telemetry & Environment Strip -->
 		<div class="mt-4 grid gap-4 lg:grid-cols-3">

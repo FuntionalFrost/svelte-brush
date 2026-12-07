@@ -55,6 +55,18 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 			fire('pointerup', 101, midX - 80, midY - 18);
 		});
 
+		// Upgrade to Live GPU and hot-switch across Babylon -> PixiJS -> Three.js
+		await page.getByRole('button', { name: /Upgrade to Live GPU/i }).click();
+		await expect(page.getByRole('button', { name: /Live GPU: ON/i })).toBeVisible({
+			timeout: 20_000
+		});
+
+		await page.getByRole('tab', { name: /PixiJS/i }).click();
+		await expect(page.locator('canvas').first()).toBeVisible();
+
+		await page.getByRole('tab', { name: /Three\.js/i }).click();
+		await expect(page.locator('canvas').first()).toBeVisible();
+
 		expect(pageErrors).toEqual([]);
 	});
 
@@ -99,7 +111,7 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 		await expect(page.locator('canvas')).toHaveCount(2, { timeout: 10_000 });
 
 		// 2. Switch to PixiJS v8 native runtime
-		await page.getByRole('button', { name: /PixiJS v8 \(Live Native\)/i }).click();
+		await page.getByRole('tab', { name: /PixiJS v8 \(Live Native\)/i }).click();
 		await expect(page.getByText(/PIXI\.Application/)).toBeVisible({ timeout: 20_000 });
 		await expect(page.getByText('LIVE NATIVE ENGINE')).toBeVisible();
 		await expect(page.locator('canvas')).toHaveCount(1);
@@ -107,7 +119,7 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 		await expect(canvas).toBeVisible();
 
 		// 3. Switch to Babylon.js 9 native runtime + instanced Compute + Hybrid Pixi HUD overlay
-		await page.getByRole('button', { name: /Babylon\.js 9 \(Live Native\)/i }).click();
+		await page.getByRole('tab', { name: /Babylon\.js 9 \(Live Native\)/i }).click();
 		await expect(page.getByText(/BABYLON\.WebGPUEngine \/ Engine/)).toBeVisible({
 			timeout: 20_000
 		});
@@ -122,6 +134,37 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 
 		// Exercise physics impulse button
 		await page.getByRole('button', { name: /Impulse Native RigidBodies/i }).click();
+
+		expect(pageErrors).toEqual([]);
+	});
+
+	test('/examples renders interactive recipes with zero page errors', async ({ page }) => {
+		const pageErrors: string[] = [];
+		page.on('pageerror', (err) => pageErrors.push(err.message));
+
+		await page.goto('/examples');
+		await expect(page.getByRole('heading', { level: 1 })).toContainText('Real-World Scene Recipes');
+		await expect(page.getByText(/Core · Click to Focus/i)).toBeVisible();
+
+		// Exercise flyTo() camera presets on Recipe 1
+		await page.getByRole('button', { name: /Front View/i }).click();
+		await page.getByRole('button', { name: /Reset Camera/i }).click();
+
+		await page.getByRole('button', { name: /2\. Hybrid 3D \+ Pixi HUD/i }).click();
+		await expect(page.getByText(/Hybrid 3D Physics \+ Pass-2 PixiJS v8 HUD/i)).toBeVisible();
+
+		await page.getByRole('button', { name: /3\. Instanced Swarm/i }).click();
+		await expect(page.getByText(/GPU <Compute> \+ <InstancedMesh> Swarm/i)).toBeVisible();
+
+		await page.getByRole('button', { name: /4\. Dual-Engine Parity/i }).click();
+		await expect(page.locator('canvas')).toHaveCount(2);
+
+		// Upgrade both Three.js and Babylon.js stages to Live GPU side-by-side
+		await page.getByRole('button', { name: /Upgrade Both to Live GPU/i }).click();
+		await expect(
+			page.getByRole('button', { name: /Live GPU Active \(Three \+ Babylon\)/i })
+		).toBeVisible({ timeout: 25_000 });
+		await expect(page.locator('canvas')).toHaveCount(2);
 
 		expect(pageErrors).toEqual([]);
 	});

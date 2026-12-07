@@ -232,6 +232,15 @@ const BABYLON_TEXTURE_CACHE = new WeakMap<
 	Map<string, { dispose?: () => void }>
 >();
 
+function applyBabylonNativeProps(handle: unknown, nativeProps?: Record<string, unknown>): void {
+	if (!handle || typeof handle !== 'object' || !nativeProps) return;
+	const rec = handle as Record<string, unknown>;
+	for (const [k, v] of Object.entries(nativeProps)) {
+		if (v === undefined) continue;
+		rec[k] = v;
+	}
+}
+
 function getBabylonTextureCache(root: AdapterRootHandle): Map<string, { dispose?: () => void }> {
 	let cache = BABYLON_TEXTURE_CACHE.get(root);
 	if (!cache) {
@@ -708,6 +717,65 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 					return plane;
 				}
 
+				if (descriptor.type === 'html') {
+					return { htmlOverlay: true, dispose: () => undefined };
+				}
+
+				if (descriptor.type === 'environment' || descriptor.type === 'postprocess') {
+					const sceneRec = root.nativeScene as {
+						clearColor?: unknown;
+						environmentIntensity?: number;
+						imageProcessingConfiguration?: {
+							toneMappingEnabled?: boolean;
+							toneMappingType?: number;
+							exposure?: number;
+							vignetteEnabled?: boolean;
+						};
+					};
+					if (descriptor.type === 'environment') {
+						if (
+							descriptor.props.envPreset &&
+							rt.Color4 &&
+							descriptor.props.envBackground !== false
+						) {
+							const bgMap: Record<string, [number, number, number]> = {
+								studio: [0.043, 0.071, 0.133],
+								night: [0.016, 0.027, 0.067],
+								sunset: [0.122, 0.071, 0.141]
+							};
+							const [r, g, b] = bgMap[descriptor.props.envPreset] ?? bgMap.studio;
+							sceneRec.clearColor = new rt.Color4(r, g, b, 1);
+						}
+						if (descriptor.props.envIntensity !== undefined) {
+							sceneRec.environmentIntensity = descriptor.props.envIntensity;
+						}
+					}
+					const ipc = sceneRec.imageProcessingConfiguration;
+					if (ipc) {
+						ipc.toneMappingEnabled = descriptor.props.toneMapping !== 'none';
+						if (descriptor.props.exposure !== undefined) {
+							ipc.exposure = descriptor.props.exposure;
+						}
+						if (descriptor.props.vignette !== undefined) {
+							ipc.vignetteEnabled = descriptor.props.vignette;
+						}
+					}
+					return { [descriptor.type]: true, dispose: () => undefined };
+				}
+
+				if (descriptor.type === 'line' && rt.MeshBuilder?.CreateLines && rt.Vector3) {
+					const pts = (descriptor.props.points ?? []).map((p) => new rt.Vector3!(p[0], p[1], p[2]));
+					const linesMesh = injectBabylonScene(
+						rt.MeshBuilder.CreateLines,
+						[descriptor.name, { points: pts, updatable: true }],
+						root.nativeScene
+					) as Record<string, unknown>;
+					if (descriptor.props.color && rt.Color3?.FromHexString) {
+						linesMesh.color = rt.Color3.FromHexString(descriptor.props.color);
+					}
+					return linesMesh;
+				}
+
 				// 5. Environment / Texture <Asset>
 				if (descriptor.type === 'asset' && descriptor.props.assetUrl) {
 					const sceneObj = root.nativeScene as { environmentTexture?: unknown };
@@ -837,16 +905,26 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						root.nativeScene
 					);
 				} else if (typeof rt[className] === 'function') {
-					const pos = descriptor.props.position ?? [0, 0, 0];
-					nativeObj = injectBabylonScene(
-						rt[className] as (...args: unknown[]) => unknown,
-						[descriptor.name, vec3(pos[0], pos[1], pos[2])],
-						root.nativeScene
-					);
+					const ctorArgs = descriptor.props.constructorArgs;
+					if (ctorArgs?.length) {
+						nativeObj = injectBabylonScene(
+							rt[className] as (...args: unknown[]) => unknown,
+							ctorArgs,
+							root.nativeScene
+						);
+					} else {
+						const pos = descriptor.props.position ?? [0, 0, 0];
+						nativeObj = injectBabylonScene(
+							rt[className] as (...args: unknown[]) => unknown,
+							[descriptor.name, vec3(pos[0], pos[1], pos[2])],
+							root.nativeScene
+						);
+					}
 				}
 
 				if (nativeObj) {
 					applyBabylonTransform(nativeObj, descriptor.props);
+					applyBabylonNativeProps(nativeObj, descriptor.props.nativeProps);
 
 					let createdMaterial: { dispose?: () => void } | undefined;
 					if (descriptor.props.shader && rt.ShaderMaterial) {
@@ -1061,6 +1139,9 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 		onUpdateProp(root, node, key) {
 			if (node.nativeHandle) {
 				applyBabylonTransform(node.nativeHandle, node.props);
+				if (key === 'nativeProps') {
+					applyBabylonNativeProps(node.nativeHandle, node.props.nativeProps);
+				}
 				updateBabylonMaterialProps(
 					node.nativeHandle,
 					node.props,

@@ -73,7 +73,10 @@
 							/>
 						</svg>
 						<span>Search</span>
-						<Kbd size="xs">⌘K</Kbd>
+						<span class="inline-flex items-center gap-0.5">
+							<Kbd size="xs">⌘</Kbd>
+							<Kbd size="xs">K</Kbd>
+						</span>
 					</button>
 				{/if}
 

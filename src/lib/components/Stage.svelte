@@ -10,6 +10,7 @@
 
 	export interface StageProps {
 		adapter: RenderAdapter;
+		stage?: StageController | null;
 		backend?: BackendPreference;
 		forceFallback?: boolean;
 		sharedDevice?: boolean;
@@ -36,10 +37,11 @@
 		StageController
 	} from '../core/context.svelte.js';
 	import type { RaycastHit, Vec3 } from '../core/types.js';
-	import { dragOrbitPoint, panOrbitTarget, type OrbitState } from '../core/renderer-engine.js';
+	import { dragOrbitPoint, panOrbitTarget } from '../core/renderer-engine.js';
 
 	let {
 		adapter,
+		stage = $bindable<StageController | null>(null),
 		backend = 'auto',
 		forceFallback = false,
 		sharedDevice = true,
@@ -57,6 +59,7 @@
 	}: StageProps = $props();
 
 	const controller = new StageController(untrack(() => adapter));
+	stage = controller;
 	setStageContext(controller);
 	setParentNodeContext({ getParentId: () => null });
 	untrack(() => onready?.(controller));
@@ -70,12 +73,6 @@
 	let containerEl = $state<HTMLDivElement | null>(null);
 	let canvasEl = $state<HTMLCanvasElement | null>(null);
 
-	let orbitState: OrbitState = {
-		yaw: 0.55,
-		pitch: 0.34,
-		distance: 6.4,
-		target: [0, 0, 0] as Vec3
-	};
 	let activePointers: Record<number, { x: number; y: number }> = {};
 	let pinchState: {
 		prevDist: number;
@@ -204,13 +201,23 @@
 			smoothedFps = smoothedFps * 0.9 + instFps * 0.1;
 
 			const allNodes = Array.from(controller.nodes.values());
+			const camNode = allNodes.find((n) => n.type === 'camera' && n.props.visible !== false);
+			if (camNode) {
+				controller.cameraConfig.minDistance = camNode.props.minDistance ?? 2.6;
+				controller.cameraConfig.maxDistance = camNode.props.maxDistance ?? 14;
+				controller.cameraConfig.damping = camNode.props.damping ?? 0.12;
+				controller.cameraConfig.autoOrbit = Boolean(camNode.props.autoOrbit);
+				controller.cameraConfig.autoOrbitSpeed = camNode.props.autoOrbitSpeed ?? 0.25;
+				controller.cameraConfig.panLimit = camNode.props.panLimit ?? 4.5;
+			}
+			controller.stepCameraTransition(dt);
 			controller.physics.step(allNodes, dt, elapsed);
 			controller.scheduler.step(dt, elapsed);
 
 			syncRootInteractiveState(root, {
 				hoveredNodeId: controller.hoveredNodeId,
 				selectedNodeId: controller.selectedNodeId,
-				orbit: orbitState,
+				orbit: controller.orbit,
 				fluidOverlay: {
 					enabled: controller.physics.enabled && controller.physics.fluidEnabled,
 					fluidLevel: controller.physics.fluidLevel,
@@ -234,7 +241,7 @@
 				syncRootInteractiveState(layer.root, {
 					hoveredNodeId: controller.hoveredNodeId,
 					selectedNodeId: controller.selectedNodeId,
-					orbit: orbitState
+					orbit: controller.orbit
 				});
 				const pass2 = layer.adapter.renderPass(layer.root, allNodes, dt, elapsed, {
 					clear: false,
@@ -388,8 +395,8 @@
 						startY: event.clientY,
 						lastX: event.clientX,
 						lastY: event.clientY,
-						startYaw: orbitState.yaw,
-						startPitch: orbitState.pitch,
+						startYaw: controller.orbit.yaw,
+						startPitch: controller.orbit.pitch,
 						nodeDrag: {
 							nodeId: hit.node.id,
 							startPoint: [...hit.point] as Vec3,
@@ -411,8 +418,8 @@
 			startY: event.clientY,
 			lastX: event.clientX,
 			lastY: event.clientY,
-			startYaw: orbitState.yaw,
-			startPitch: orbitState.pitch
+			startYaw: controller.orbit.yaw,
+			startPitch: controller.orbit.pitch
 		};
 	}
 
@@ -424,11 +431,20 @@
 		const pinch = getPinchMetrics();
 		if (pinch && pinchState) {
 			const zoomRatio = pinchState.prevDist / pinch.dist;
-			orbitState.distance = Math.max(2.6, Math.min(14, orbitState.distance * zoomRatio));
+			controller.orbit.distance = Math.max(
+				controller.cameraConfig.minDistance,
+				Math.min(controller.cameraConfig.maxDistance, controller.orbit.distance * zoomRatio)
+			);
 
 			const midDx = pinch.midX - pinchState.prevMidX;
 			const midDy = pinch.midY - pinchState.prevMidY;
-			orbitState.target = panOrbitTarget(orbitState, midDx, midDy);
+			controller.orbit.target = panOrbitTarget(
+				controller.orbit,
+				midDx,
+				midDy,
+				0.0022,
+				controller.cameraConfig.panLimit
+			);
 
 			pinchState = {
 				prevDist: pinch.dist,
@@ -457,7 +473,7 @@
 				const point: Vec3 =
 					hit.layer === '2d'
 						? [Math.round(coords?.x ?? event.clientX), Math.round(coords?.y ?? event.clientY), 0]
-						: dragOrbitPoint(startPoint, orbitState, dx, dy, hit.distance);
+						: dragOrbitPoint(startPoint, controller.orbit, dx, dy, hit.distance);
 				const dragEvt: USSGPointerEvent = {
 					nodeId: liveNode.id,
 					nodeName: liveNode.name,
@@ -476,10 +492,16 @@
 				return;
 			}
 			if (dragState.mode === 'pan') {
-				orbitState.target = panOrbitTarget(orbitState, stepDx, stepDy);
+				controller.orbit.target = panOrbitTarget(
+					controller.orbit,
+					stepDx,
+					stepDy,
+					0.0022,
+					controller.cameraConfig.panLimit
+				);
 			} else {
-				orbitState.yaw = dragState.startYaw - dx * 0.008;
-				orbitState.pitch = Math.max(-1.15, Math.min(1.25, dragState.startPitch + dy * 0.007));
+				controller.orbit.yaw = dragState.startYaw - dx * 0.008;
+				controller.orbit.pitch = Math.max(-1.15, Math.min(1.25, dragState.startPitch + dy * 0.007));
 			}
 			return;
 		}
@@ -556,8 +578,8 @@
 				startY: rem.y,
 				lastX: rem.x,
 				lastY: rem.y,
-				startYaw: orbitState.yaw,
-				startPitch: orbitState.pitch
+				startYaw: controller.orbit.yaw,
+				startPitch: controller.orbit.pitch
 			};
 			return;
 		}
@@ -610,7 +632,13 @@
 		// Only capture zoom when holding Ctrl/Meta so normal page scroll is never hijacked
 		if (!event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
-		orbitState.distance = Math.max(2.6, Math.min(14, orbitState.distance + event.deltaY * 0.005));
+		controller.orbit.distance = Math.max(
+			controller.cameraConfig.minDistance,
+			Math.min(
+				controller.cameraConfig.maxDistance,
+				controller.orbit.distance + event.deltaY * 0.005
+			)
+		);
 	}
 </script>
 
@@ -619,27 +647,29 @@
 	class="relative w-full overflow-hidden rounded-2xl border border-neutral-200/80 shadow-lg dark:border-neutral-800 {className}"
 	style="height: {height}px; content-visibility: auto; contain-intrinsic-size: auto none auto {height}px; background: {background};"
 >
-	<canvas
-		bind:this={canvasEl}
-		class="block h-full w-full touch-none select-none {controller.hoveredNodeId
-			? 'cursor-pointer'
-			: 'cursor-grab active:cursor-grabbing'}"
-		aria-label="Universal Svelte Scene Graph interactive canvas"
-		onpointerdown={handlePointerDown}
-		onpointermove={handlePointerMove}
-		onpointerup={(e) => releasePointer(e, true)}
-		onpointercancel={(e) => releasePointer(e, false)}
-		onpointerleave={() => {
-			controller.hoveredNodeId = null;
-			if (Object.keys(activePointers).length === 0) {
-				dragState = null;
-			}
-		}}
-		oncontextmenu={(e) => {
-			if (interactiveOrbit) e.preventDefault();
-		}}
-		onwheel={handleWheel}
-	></canvas>
+	{#key adapter}
+		<canvas
+			bind:this={canvasEl}
+			class="block h-full w-full touch-none select-none {controller.hoveredNodeId
+				? 'cursor-pointer'
+				: 'cursor-grab active:cursor-grabbing'}"
+			aria-label="Universal Svelte Scene Graph interactive canvas"
+			onpointerdown={handlePointerDown}
+			onpointermove={handlePointerMove}
+			onpointerup={(e) => releasePointer(e, true)}
+			onpointercancel={(e) => releasePointer(e, false)}
+			onpointerleave={() => {
+				controller.hoveredNodeId = null;
+				if (Object.keys(activePointers).length === 0) {
+					dragState = null;
+				}
+			}}
+			oncontextmenu={(e) => {
+				if (interactiveOrbit) e.preventDefault();
+			}}
+			onwheel={handleWheel}
+		></canvas>
+	{/key}
 
 	<!-- Top-left runtime status pill -->
 	<div

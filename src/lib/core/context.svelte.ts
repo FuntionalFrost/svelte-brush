@@ -7,6 +7,7 @@ import { FrameScheduler, type TickCallback } from './scheduler.svelte.js';
 import type {
 	AdapterRootHandle,
 	BackendPreference,
+	CameraFlyToOptions,
 	ComputeMode,
 	EngineId,
 	FrameTelemetry,
@@ -18,6 +19,7 @@ import type {
 	USSGPointerEvent,
 	Vec3
 } from './types.js';
+import type { OrbitState } from './renderer-engine.js';
 
 export interface ParentNodeContext {
 	getParentId: () => string | null;
@@ -83,12 +85,118 @@ export class StageController {
 	adapter: RenderAdapter;
 	rootHandle: AdapterRootHandle | null = null;
 	sharedGpuDevice: unknown = null;
+	orbit = $state<OrbitState>({
+		yaw: 0.55,
+		pitch: 0.34,
+		distance: 6.4,
+		target: [0, 0, 0]
+	});
+	cameraConfig = $state({
+		minDistance: 2.6,
+		maxDistance: 14,
+		damping: 0.12,
+		autoOrbit: false,
+		autoOrbitSpeed: 0.25,
+		panLimit: 4.5
+	});
+	private flyToAnim: {
+		elapsed: number;
+		duration: number;
+		from: { yaw: number; pitch: number; distance: number; target: Vec3 };
+		to: { yaw: number; pitch: number; distance: number; target: Vec3 };
+	} | null = null;
 	private canvas: HTMLCanvasElement | null = null;
 	private nextNodeSeq = 0;
 
 	constructor(initialAdapter: RenderAdapter) {
 		this.adapter = initialAdapter;
 		this.adapterId = initialAdapter.id;
+	}
+
+	flyTo(options: CameraFlyToOptions): void {
+		const duration = Math.max(0.05, (options.durationMs ?? 650) / 1000);
+		const prevTarget = this.orbit.target ?? [0, 0, 0];
+		this.flyToAnim = {
+			elapsed: 0,
+			duration,
+			from: {
+				yaw: this.orbit.yaw,
+				pitch: this.orbit.pitch,
+				distance: this.orbit.distance,
+				target: [...prevTarget] as Vec3
+			},
+			to: {
+				yaw: options.yaw ?? this.orbit.yaw,
+				pitch:
+					options.pitch !== undefined
+						? Math.max(-1.15, Math.min(1.25, options.pitch))
+						: this.orbit.pitch,
+				distance:
+					options.distance !== undefined
+						? Math.max(
+								this.cameraConfig.minDistance,
+								Math.min(this.cameraConfig.maxDistance, options.distance)
+							)
+						: this.orbit.distance,
+				target: options.target ? ([...options.target] as Vec3) : ([...prevTarget] as Vec3)
+			}
+		};
+	}
+
+	stepCameraTransition(dt: number): void {
+		if (this.flyToAnim) {
+			const anim = this.flyToAnim;
+			anim.elapsed += dt;
+			const rawT = Math.min(1, anim.elapsed / anim.duration);
+			const ease = 1 - Math.pow(1 - rawT, 3);
+			this.orbit = {
+				yaw: anim.from.yaw + (anim.to.yaw - anim.from.yaw) * ease,
+				pitch: anim.from.pitch + (anim.to.pitch - anim.from.pitch) * ease,
+				distance: anim.from.distance + (anim.to.distance - anim.from.distance) * ease,
+				target: [
+					anim.from.target[0] + (anim.to.target[0] - anim.from.target[0]) * ease,
+					anim.from.target[1] + (anim.to.target[1] - anim.from.target[1]) * ease,
+					anim.from.target[2] + (anim.to.target[2] - anim.from.target[2]) * ease
+				]
+			};
+			if (rawT >= 1) {
+				this.flyToAnim = null;
+			}
+			return;
+		}
+		if (this.cameraConfig.autoOrbit) {
+			this.orbit.yaw += dt * this.cameraConfig.autoOrbitSpeed;
+		}
+	}
+
+	exportSceneJson(): string {
+		const nodes = Array.from(this.nodes.values()).map((n) => ({
+			id: n.id,
+			type: n.type,
+			name: n.name,
+			engine: n.engine,
+			parentId: n.parentId,
+			props: {
+				geometry: n.props.geometry,
+				position: n.props.position,
+				rotation: n.props.rotation,
+				scale: n.props.scale,
+				color: n.props.color,
+				metalness: n.props.metalness,
+				roughness: n.props.roughness,
+				visible: n.props.visible
+			}
+		}));
+		return JSON.stringify(
+			{
+				schema: 'ussg/v1',
+				engine: this.adapterId,
+				backend: this.backend,
+				nodes
+			},
+			null,
+			2
+		);
 	}
 
 	async init(
@@ -267,6 +375,7 @@ export class StageController {
 		if (target) {
 			descriptor.nativeHandle = target.adapter.createNode(target.root, descriptor);
 			target.adapter.appendChild(target.root, input.parentId, id);
+			descriptor.props.oncreate?.(descriptor.nativeHandle, target.root);
 		}
 
 		this.nodes.set(id, descriptor);
@@ -419,6 +528,33 @@ export function usePhysics(): PhysicsWorld {
 }
 
 /**
+ * Access reactive orbit camera state and smooth `flyTo` transitions inside a `<Stage>`.
+ */
+export function useCamera() {
+	const stage = useStage();
+	return {
+		get orbit() {
+			return stage.orbit;
+		},
+		flyTo: (options: CameraFlyToOptions) => stage.flyTo(options),
+		setTarget: (target: Vec3) => {
+			stage.orbit = { ...stage.orbit, target: [...target] as Vec3 };
+		},
+		setDistance: (distance: number) => {
+			stage.orbit = {
+				...stage.orbit,
+				distance: Math.max(
+					stage.cameraConfig.minDistance,
+					Math.min(stage.cameraConfig.maxDistance, distance)
+				)
+			};
+		},
+		reset: () =>
+			stage.flyTo({ yaw: 0.55, pitch: 0.34, distance: 6.4, target: [0, 0, 0], durationMs: 500 })
+	};
+}
+
+/**
  * Register a priority-ordered frame callback with automatic Svelte 5 teardown.
  */
 export function useTick(callback: TickCallback, priority = 0): void {
@@ -506,8 +642,12 @@ export interface SceneNodeBindingConfig {
  */
 export function attachSceneNode(
 	getConfig: () => SceneNodeBindingConfig,
-	options: { provideParentContext?: boolean; engineOverride?: () => EngineId | null } = {}
-): { readonly nodeId: string | null } {
+	options: {
+		provideParentContext?: boolean;
+		engineOverride?: () => EngineId | null;
+		onRef?: (handle: unknown) => void;
+	} = {}
+): { readonly nodeId: string | null; readonly ref: unknown } {
 	const stage = useStage();
 	const parent = getParentNodeContext();
 	let nodeId = $state<string | null>(null);
@@ -537,9 +677,12 @@ export function attachSceneNode(
 			})
 		);
 		nodeId = id;
+		const createdHandle = untrack(() => stage.nodes.get(id)?.nativeHandle ?? null);
+		options.onRef?.(createdHandle);
 
 		return () => {
 			nodeId = null;
+			options.onRef?.(null);
 			stage.unregisterNode(id);
 		};
 	});
@@ -556,6 +699,9 @@ export function attachSceneNode(
 	return {
 		get nodeId() {
 			return nodeId;
+		},
+		get ref() {
+			return nodeId ? (stage.nodes.get(nodeId)?.nativeHandle ?? null) : null;
 		}
 	};
 }

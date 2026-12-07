@@ -5,15 +5,18 @@
 		Light,
 		Group,
 		Mesh,
+		InstancedMesh,
 		RigidBody,
 		Joint,
 		Text,
+		Html,
 		Inspector,
 		babylonAdapter,
 		pixiAdapter,
 		threeAdapter,
 		HOLOGRAM_SHADER,
-		type RenderAdapter
+		type RenderAdapter,
+		type USSGPointerEvent
 	} from 'svelte-brush';
 
 	let { data } = $props();
@@ -22,6 +25,7 @@
 	let backend = $state<'auto' | 'webgpu' | 'webgl2'>('auto');
 	let gravity = $state(true);
 	let showInspector = $state(true);
+	let probePos = $state<[number, number, number]>([-1.8, 1.1, 0]);
 
 	const adapters: Record<'babylon' | 'three' | 'pixi', RenderAdapter> = {
 		babylon: babylonAdapter,
@@ -134,6 +138,29 @@
 			fontSize={22}
 			color="#e2e8f0"
 		/>
+
+		<InstancedMesh
+			name="StarterRing"
+			geometry="box"
+			count={16}
+			position={[0, -0.9, 0]}
+			color="#38bdf8"
+		/>
+		<Mesh
+			name="DragProbe"
+			geometry="sphere"
+			position={probePos}
+			scale={0.35}
+			color="#facc15"
+			autoRotate={false}
+			ondrag={(e: USSGPointerEvent) => (probePos = e.point)}
+		>
+			<Html position={[0, 0.6, 0]} center>
+				<span class="rounded bg-slate-900/90 px-2 py-0.5 text-[10px] text-amber-300">
+					Drag Probe
+				</span>
+			</Html>
+		</Mesh>
 
 		{#if showInspector}
 			<Inspector bind:open={showInspector} position="right" />

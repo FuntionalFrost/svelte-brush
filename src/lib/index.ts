@@ -35,6 +35,14 @@ export { default as Inspector } from './components/Inspector.svelte';
 export type { InspectorProps } from './components/Inspector.svelte';
 export { default as ProxyNode } from './components/ProxyNode.svelte';
 export type { ProxyNodeProps } from './components/ProxyNode.svelte';
+export { default as Html } from './components/Html.svelte';
+export type { HtmlProps } from './components/Html.svelte';
+export { default as Environment } from './components/Environment.svelte';
+export type { EnvironmentProps } from './components/Environment.svelte';
+export { default as PostProcess } from './components/PostProcess.svelte';
+export type { PostProcessProps } from './components/PostProcess.svelte';
+export { default as Line } from './components/Line.svelte';
+export type { LineProps } from './components/Line.svelte';
 
 // SvelteKit-Native Asset Pipeline, SSR Serialization & Capability Detection
 export * from './kit/index.svelte.js';

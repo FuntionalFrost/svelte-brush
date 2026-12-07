@@ -94,7 +94,7 @@
 		"test": "vitest run src",
 		"test:watch": "vitest",
 		"test:e2e": "playwright test",
-		"publint": "pnpm dlx publint",
+		"publint": "pnpm dlx publint --pack false",
 		"test:pack": "node scripts/test-pack.mjs",
 		"test:starter": "node scripts/test-starter.mjs",
 		"prepublishOnly": "pnpm check && pnpm lint && pnpm test && pnpm package && pnpm publint && pnpm test:pack"
@@ -144,6 +144,6 @@
 		"typescript-eslint": "^8.60.1",
 		"vite": "^8.3.0",
 		"vitest": "^5.1.0",
-		"yaxa-svelte": "^2.13.0"
+		"yaxa-svelte": "^2.16.0"
 	}
 }

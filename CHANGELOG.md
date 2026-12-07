@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+### Features
+
+- **Layer 1 Escape Hatches & Lifecycle Hooks:** Added `bind:ref`, `args` (`constructorArgs`), `oncreate`, and `...rest` native property forwarding (`nativeProps`) across `<ProxyNode>` / `<Three.*>` / `<Babylon.*>` / `<Pixi.*>` and core Layer 2 primitives (`<Mesh>`, `<InstancedMesh>`, `<Camera>`, `<Line>`).
+- **Camera Ergonomics & `flyTo()`:** Added `minDistance`, `maxDistance`, `damping`, `autoOrbit`, `autoOrbitSpeed`, and `panLimit` to `<Camera>`, `bind:stage` on `<Stage>`, plus `stage.flyTo(...)` eased transitions and `useCamera()`.
+- **New Scene Primitives (`<Html>`, `<Environment>`, `<PostProcess>`, `<Line>`):** Added 3D-projected Svelte DOM overlays (`<Html>`), procedural IBL presets + ACES/Neutral tone mapping (`<Environment>`), thin cross-engine `<PostProcess>`, and `<Line>` polylines across Three, Babylon, Pixi, and Canvas2D.
+- **Inspector Gizmos & Physics Stepping:** Added opt-in 3D axis translate gizmos (`gizmos`), physics Play/Pause/Step controls, and Scene JSON export (`exportSceneJson()`) to `<Inspector>`.
+- **Showcase Site Upgrade:** Added `/examples` interactive recipe gallery (`Product Configurator`, `Hybrid 3D + Pixi HUD`, `Compute + InstancedMesh Swarm`, `Dual-Engine Parity`), hero Live GPU mode switcher on `/`, and sticky TOC + escape-hatch/Rapier guides on `/docs`.
+
 ## 0.4.0
 
 ### Features

@@ -1,6 +1,7 @@
 <script module lang="ts">
 	import type { Snippet } from 'svelte';
 	import type {
+		AdapterRootHandle,
 		GeometryKind,
 		InstanceTransform,
 		USSGPointerEvent,
@@ -12,6 +13,7 @@
 		count?: number;
 		geometry?: GeometryKind;
 		name?: string;
+		ref?: unknown;
 		instances?: InstanceTransform[];
 		computeSource?: string;
 		position?: Vec3;
@@ -31,6 +33,7 @@
 		visible?: boolean;
 		castShadow?: boolean;
 		receiveShadow?: boolean;
+		oncreate?: (nativeHandle: unknown, root: AdapterRootHandle) => void;
 		onclick?: (event: USSGPointerEvent) => void;
 		onpointerover?: (event: USSGPointerEvent) => void;
 		onpointerout?: (event: USSGPointerEvent) => void;
@@ -46,6 +49,7 @@
 		count = 64,
 		geometry = 'box',
 		name = 'InstancedMesh',
+		ref = $bindable<unknown>(null),
 		instances,
 		computeSource,
 		position = [0, 0, 0],
@@ -65,6 +69,7 @@
 		visible = true,
 		castShadow = true,
 		receiveShadow = true,
+		oncreate,
 		onclick,
 		onpointerover,
 		onpointerout,
@@ -98,13 +103,19 @@
 				visible,
 				castShadow,
 				receiveShadow,
+				oncreate,
 				onclick,
 				onpointerover,
 				onpointerout,
 				ondrag
 			}
 		}),
-		{ provideParentContext: true }
+		{
+			provideParentContext: true,
+			onRef: (handle) => {
+				ref = handle;
+			}
+		}
 	);
 </script>
 

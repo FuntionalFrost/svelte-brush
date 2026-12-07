@@ -28,9 +28,12 @@ import { ResourceRegistry } from './core/registry.svelte.js';
 import {
 	dragOrbitPoint,
 	panOrbitTarget,
+	projectWorldToScreen,
 	resolveInstanceTransforms,
+	resolveNodeWorldPosition,
 	writeMatrix4ColumnMajor
 } from './core/renderer-engine.js';
+import { StageController } from './core/context.svelte.js';
 import { FrameScheduler } from './core/scheduler.svelte.js';
 import { BOIDS_COMPUTE_WGSL, HOLOGRAM_SHADER } from './core/shader.js';
 import type { CollisionEvent, SceneNodeDescriptor } from './core/types.js';
@@ -2261,5 +2264,164 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 
 		backend.dispose?.();
 		expect(freeSpy).toHaveBeenCalledOnce();
+	});
+
+	it('supports Layer 1 constructorArgs/nativeProps, Line, Environment toneMapping, Html projection, flyTo, and Scene JSON export', async () => {
+		// 1. Camera flyTo & exportSceneJson
+		const mockAdapter = createThreeAdapter();
+		const ctrl = new StageController(mockAdapter);
+		const prevYaw = ctrl.orbit.yaw;
+		ctrl.flyTo({ yaw: 1.4, pitch: 0.5, distance: 4.2, target: [1, 0.5, -1], durationMs: 200 });
+		ctrl.stepCameraTransition(0.1);
+		expect(ctrl.orbit.yaw).toBeGreaterThan(prevYaw);
+		ctrl.stepCameraTransition(0.2);
+		expect(ctrl.orbit.yaw).toBeCloseTo(1.4, 3);
+		expect(ctrl.orbit.distance).toBeCloseTo(4.2, 3);
+		expect(ctrl.orbit.target).toEqual([1, 0.5, -1]);
+
+		// 2. projectWorldToScreen & resolveNodeWorldPosition
+		const parentNode: SceneNodeDescriptor = {
+			id: 'grp-1',
+			type: 'group',
+			name: 'ParentGroup',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { position: [1, 0, 0] }
+		};
+		const childHtml: SceneNodeDescriptor = {
+			id: 'html-1',
+			type: 'html',
+			name: 'Hotspot',
+			engine: 'three',
+			parentId: 'grp-1',
+			resourceCount: 1,
+			createdAt: 0,
+			props: { position: [0, 1.5, 0] }
+		};
+		const nodeMap = new Map([
+			[parentNode.id, parentNode],
+			[childHtml.id, childHtml]
+		]);
+		expect(resolveNodeWorldPosition(childHtml, nodeMap, 0)).toEqual([1, 1.5, 0]);
+		const projected = projectWorldToScreen([0, 0, 0], { yaw: 0, pitch: 0, distance: 6 }, 800, 600);
+		expect(projected).not.toBeNull();
+		expect(projected!.x).toBeCloseTo(400, 1);
+		expect(projected!.y).toBeCloseTo(300, 1);
+
+		const exported = JSON.parse(ctrl.exportSceneJson()) as { schema: string; engine: string };
+		expect(exported.schema).toBe('ussg/v1');
+		expect(exported.engine).toBe('three');
+
+		// 3. Three.js Layer 1 constructorArgs + nativeProps, Line, and Environment toneMapping
+		const spotCtorArgs: unknown[][] = [];
+		const lineSpy = vi.fn();
+		const rendererObj = {
+			toneMapping: 0,
+			toneMappingExposure: 1,
+			setSize: vi.fn(),
+			render: vi.fn(),
+			dispose: vi.fn()
+		};
+		const tAdapter = createThreeAdapter({
+			runtime: {
+				ACESFilmicToneMapping: 4,
+				NeutralToneMapping: 7,
+				NoToneMapping: 0,
+				WebGLRenderer: class {
+					constructor() {
+						return rendererObj;
+					}
+				},
+				Scene: class {
+					children: unknown[] = [];
+					background: unknown = null;
+					add = vi.fn();
+				},
+				Color: class {
+					constructor(public c: string | number) {}
+				},
+				BufferGeometry: class {
+					setAttribute = vi.fn();
+					dispose = vi.fn();
+				},
+				Float32BufferAttribute: class {},
+				LineBasicMaterial: class {
+					dispose = vi.fn();
+				},
+				Line: class {
+					position = { set: vi.fn() };
+					rotation = { set: vi.fn() };
+					scale = { set: vi.fn() };
+					constructor(
+						public geom: unknown,
+						public mat: unknown
+					) {
+						lineSpy(geom, mat);
+					}
+				},
+				SpotLight: class {
+					penumbra = 0;
+					position = { set: vi.fn() };
+					rotation = { set: vi.fn() };
+					scale = { set: vi.fn() };
+					constructor(...args: unknown[]) {
+						spotCtorArgs.push(args);
+					}
+				}
+			}
+		});
+		const tRoot = await tAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		expect(rendererObj.toneMapping).toBe(4);
+
+		const envNode: SceneNodeDescriptor = {
+			id: 'env-1',
+			type: 'environment',
+			name: 'StudioEnv',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 3,
+			createdAt: 0,
+			props: { envPreset: 'night', toneMapping: 'neutral', exposure: 1.35 }
+		};
+		tAdapter.createNode(tRoot, envNode);
+		expect(rendererObj.toneMapping).toBe(7);
+		expect(rendererObj.toneMappingExposure).toBe(1.35);
+
+		const spotNode: SceneNodeDescriptor = {
+			id: 'spot-1',
+			type: 'proxy',
+			proxyClass: 'SpotLight',
+			name: 'Spot',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 3,
+			createdAt: 0,
+			props: { constructorArgs: ['#ffffff', 2.5], nativeProps: { penumbra: 0.45 } }
+		};
+		spotNode.nativeHandle = tAdapter.createNode(tRoot, spotNode);
+		expect(spotCtorArgs[0]).toEqual(['#ffffff', 2.5]);
+		expect((spotNode.nativeHandle as { penumbra: number }).penumbra).toBe(0.45);
+
+		const lineNode: SceneNodeDescriptor = {
+			id: 'line-1',
+			type: 'line',
+			name: 'Path',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 3,
+			createdAt: 0,
+			props: {
+				points: [
+					[0, 0, 0],
+					[1, 1, 0]
+				],
+				color: '#38bdf8'
+			}
+		};
+		tAdapter.createNode(tRoot, lineNode);
+		expect(lineSpy).toHaveBeenCalledOnce();
+		tAdapter.destroyRoot(tRoot);
 	});
 });

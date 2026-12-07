@@ -199,15 +199,25 @@ pnpm dev`;
 			<div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
 				<div class="flex flex-wrap gap-1.5" role="tablist" aria-label="Native Render Engine">
 					{#each engineTabs as tab (tab.value)}
-						<Button
-							size="sm"
-							variant={activeEngine === tab.value ? 'solid' : 'outline'}
-							color={activeEngine === tab.value ? 'primary' : 'neutral'}
+						<button
+							type="button"
+							role="tab"
+							aria-selected={activeEngine === tab.value}
 							onclick={() => void loadEngineAdapter(tab.value)}
+							class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors {activeEngine ===
+							tab.value
+								? 'border-primary-500 bg-primary-600 text-white'
+								: 'border-neutral-200 bg-white/80 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900/70 dark:text-neutral-200 dark:hover:bg-neutral-800'}"
 						>
 							{tab.label}
-							<Badge size="xs" variant="soft" color="neutral">{tab.badge}</Badge>
-						</Button>
+							<span
+								class="rounded px-1.5 py-0.5 text-[10px] {activeEngine === tab.value
+									? 'bg-white/20 text-white'
+									: 'bg-neutral-200/70 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'}"
+							>
+								{tab.badge}
+							</span>
+						</button>
 					{/each}
 				</div>
 				<div class="flex flex-wrap items-center gap-2 text-xs">
@@ -233,7 +243,7 @@ pnpm dev`;
 			{#key activeEngine}
 				<Stage
 					adapter={liveAdapter}
-					backend={activeEngine === 'three' ? 'webgl2' : 'auto'}
+					backend={activeEngine === 'babylon' ? 'auto' : 'webgl2'}
 					background="#060a14"
 					height={520}
 					physics={{ enabled: activeEngine !== 'pixi', restitution: 0.86, fluidEnabled: false }}

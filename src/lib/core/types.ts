@@ -16,6 +16,16 @@ export type ComputeMode = 'boids' | 'vortex' | 'galaxy' | 'wave';
 export type RigidBodyType = 'dynamic' | 'kinematic' | 'fixed';
 export type ColliderKind = 'sphere' | 'box' | 'cylinder' | 'hull';
 export type JointKind = 'distance' | 'ball-socket' | 'hinge';
+export type EnvironmentPreset = 'studio' | 'night' | 'sunset';
+export type ToneMappingMode = 'aces' | 'neutral' | 'none';
+
+export interface CameraFlyToOptions {
+	target?: Vec3;
+	distance?: number;
+	yaw?: number;
+	pitch?: number;
+	durationMs?: number;
+}
 
 export interface PhysicsJointConfig {
 	id: string;
@@ -127,6 +137,10 @@ export type SceneNodeKind =
 	| 'layer'
 	| 'compute'
 	| 'instanced'
+	| 'html'
+	| 'environment'
+	| 'postprocess'
+	| 'line'
 	| 'proxy';
 
 export interface InstanceTransform {
@@ -179,6 +193,33 @@ export interface SceneNodeProps {
 	target?: Vec3;
 	near?: number;
 	far?: number;
+	minDistance?: number;
+	maxDistance?: number;
+	damping?: number;
+	autoOrbit?: boolean;
+	autoOrbitSpeed?: number;
+	panLimit?: number;
+
+	// Environment & Tone Mapping
+	envPreset?: EnvironmentPreset;
+	envUrl?: string;
+	envIntensity?: number;
+	envBackground?: boolean;
+	toneMapping?: ToneMappingMode;
+	exposure?: number;
+
+	// Post-Processing
+	bloom?: boolean;
+	bloomThreshold?: number;
+	bloomIntensity?: number;
+	vignette?: boolean;
+	fxaa?: boolean;
+
+	// 3D Line / Polyline
+	points?: Vec3[];
+	lineWidth?: number;
+	closed?: boolean;
+	dashed?: boolean;
 
 	// 2D Sprite / HUD Layer
 	size?: Vec2;
@@ -197,9 +238,12 @@ export interface SceneNodeProps {
 	wgsl?: string;
 	speed?: number;
 
-	// Layer 1 Proxy metadata
+	// Layer 1 Proxy metadata & Escape Hatches
 	proxyArgs?: Record<string, unknown>;
+	constructorArgs?: unknown[];
+	nativeProps?: Record<string, unknown>;
 	injectedScene?: boolean;
+	oncreate?: (nativeHandle: unknown, root: AdapterRootHandle) => void;
 
 	// 3D / 2D Text Primitive
 	fontSize?: number;

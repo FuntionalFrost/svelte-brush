@@ -36,7 +36,12 @@ try {
 		'dist/adapters/three.js',
 		'dist/kit/index.svelte.js',
 		'dist/rapier/index.js',
-		'dist/rapier/index.d.ts'
+		'dist/rapier/index.d.ts',
+		'dist/components/InstancedMesh.svelte',
+		'dist/components/Html.svelte',
+		'dist/components/Environment.svelte',
+		'dist/components/PostProcess.svelte',
+		'dist/components/Line.svelte'
 	];
 
 	for (const rel of requiredFiles) {

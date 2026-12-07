@@ -66,6 +66,11 @@ export interface ThreeRuntimeNamespace {
 	};
 	Matrix4?: new () => { fromArray?: (array: Float32Array | number[]) => unknown };
 	RepeatWrapping?: number;
+	Line?: new (geometry: unknown, material: unknown) => object;
+	LineBasicMaterial?: new (opts: Record<string, unknown>) => ThreeMaterialLike;
+	ACESFilmicToneMapping?: number;
+	NeutralToneMapping?: number;
+	NoToneMapping?: number;
 	Group?: new () => { add?: (obj: unknown) => void; remove?: (obj: unknown) => void };
 	PerspectiveCamera?: new (
 		fov: number,
@@ -335,6 +340,45 @@ function applyThreeTransform(handle: unknown, props: SceneNodeDescriptor['props'
 	}
 }
 
+function applyThreeNativeProps(handle: unknown, nativeProps?: Record<string, unknown>): void {
+	if (!handle || typeof handle !== 'object' || !nativeProps) return;
+	const rec = handle as Record<string, unknown>;
+	for (const [k, v] of Object.entries(nativeProps)) {
+		if (v === undefined) continue;
+		const existing = rec[k] as { set?: (...args: unknown[]) => void } | undefined;
+		if (
+			existing &&
+			typeof existing === 'object' &&
+			typeof existing.set === 'function' &&
+			Array.isArray(v)
+		) {
+			existing.set(...v);
+		} else {
+			rec[k] = v;
+		}
+	}
+}
+
+function applyThreeToneMapping(
+	rt: ThreeRuntimeNamespace,
+	renderer: unknown,
+	mode: 'aces' | 'neutral' | 'none' | undefined,
+	exposure: number | undefined
+): void {
+	if (!renderer || typeof renderer !== 'object') return;
+	const r = renderer as { toneMapping?: number; toneMappingExposure?: number };
+	if (mode === 'aces' && rt.ACESFilmicToneMapping !== undefined) {
+		r.toneMapping = rt.ACESFilmicToneMapping;
+	} else if (mode === 'neutral' && rt.NeutralToneMapping !== undefined) {
+		r.toneMapping = rt.NeutralToneMapping;
+	} else if (mode === 'none' && rt.NoToneMapping !== undefined) {
+		r.toneMapping = rt.NoToneMapping;
+	}
+	if (exposure !== undefined) {
+		r.toneMappingExposure = exposure;
+	}
+}
+
 export function createThreeTslBinding(shader: ShaderSource, backend: ResolvedBackend) {
 	return {
 		compiler: 'Three Shading Language (TSL)',
@@ -407,6 +451,7 @@ const scene = new THREE.Scene();`,
 					if (shadowMap && typeof shadowMap === 'object') {
 						shadowMap.enabled = true;
 					}
+					applyThreeToneMapping(rt, nativeEngine, options.toneMapping ?? 'aces', 1.0);
 
 					const nativeScene = new rt.Scene();
 					if (rt.Color) {
@@ -448,7 +493,70 @@ const scene = new THREE.Scene();`,
 				let mat: ThreeMaterialLike | undefined;
 				let tex: { dispose?: () => void } | undefined;
 
+				if (descriptor.type === 'html') {
+					return { htmlOverlay: true, dispose: () => undefined };
+				}
+
+				if (descriptor.type === 'environment') {
+					const presetBg: Record<string, string> = {
+						studio: '#0b1222',
+						night: '#040712',
+						sunset: '#1f1224'
+					};
+					if (descriptor.props.envBackground !== false && rt.Color) {
+						scene.background = new rt.Color(
+							presetBg[descriptor.props.envPreset ?? 'studio'] ?? '#0b1222'
+						);
+					}
+					if (descriptor.props.envUrl && rt.RGBELoader) {
+						const loader = new rt.RGBELoader();
+						void loader
+							.loadAsync?.(descriptor.props.envUrl)
+							.then((envTex) => {
+								scene.environment = envTex;
+							})
+							.catch(() => undefined);
+					}
+					applyThreeToneMapping(
+						rt,
+						root.nativeEngine,
+						descriptor.props.toneMapping ?? 'aces',
+						descriptor.props.exposure ?? 1
+					);
+					return { environment: true, dispose: () => undefined };
+				}
+
+				if (descriptor.type === 'postprocess') {
+					applyThreeToneMapping(rt, root.nativeEngine, 'aces', descriptor.props.exposure ?? 1);
+					return { postprocess: true, dispose: () => undefined };
+				}
+
 				if (
+					descriptor.type === 'line' &&
+					rt.Line &&
+					rt.LineBasicMaterial &&
+					rt.BufferGeometry &&
+					rt.Float32BufferAttribute
+				) {
+					const pts = descriptor.props.points ?? [];
+					const arr = new Float32Array(pts.length * 3);
+					for (let i = 0; i < pts.length; i++) {
+						arr[i * 3] = pts[i][0];
+						arr[i * 3 + 1] = pts[i][1];
+						arr[i * 3 + 2] = pts[i][2];
+					}
+					const lineGeom = new rt.BufferGeometry();
+					lineGeom.setAttribute?.('position', new rt.Float32BufferAttribute(arr, 3));
+					const lineMat = new rt.LineBasicMaterial({
+						color: descriptor.props.color ?? '#38bdf8',
+						linewidth: descriptor.props.lineWidth ?? 2,
+						transparent: (descriptor.props.opacity ?? 0.95) < 1,
+						opacity: descriptor.props.opacity ?? 0.95
+					});
+					geom = lineGeom;
+					mat = lineMat;
+					obj = new rt.Line(lineGeom, lineMat);
+				} else if (
 					(descriptor.type === 'mesh' ||
 						descriptor.type === 'rigidbody' ||
 						descriptor.type === 'asset' ||
@@ -677,14 +785,17 @@ const scene = new THREE.Scene();`,
 				} else if (descriptor.type === 'group' && rt.Group) {
 					obj = new rt.Group();
 				} else if (descriptor.proxyClass && typeof rt[descriptor.proxyClass] === 'function') {
-					const Ctor = rt[descriptor.proxyClass] as new () => object;
-					obj = new Ctor();
+					const Ctor = rt[descriptor.proxyClass] as new (...args: unknown[]) => object;
+					const ctorArgs = descriptor.props.constructorArgs ?? [];
+					obj = new Ctor(...ctorArgs);
+					applyThreeNativeProps(obj, descriptor.props.nativeProps);
 				}
 
 				if (obj) {
 					const rec = obj as Record<string, unknown>;
 					rec.name = descriptor.name;
 					applyThreeTransform(obj, descriptor.props);
+					applyThreeNativeProps(obj, descriptor.props.nativeProps);
 					scene.add(obj);
 					rec.dispose = () => {
 						const parentObj = rec.parent as { remove?: (o: object) => void } | undefined;
@@ -729,8 +840,22 @@ const scene = new THREE.Scene();`,
 
 		onUpdateProp(root, node, key) {
 			const rt = resolveThreeRuntime(options.runtime);
+			if (node.type === 'environment' || node.type === 'postprocess') {
+				if (rt) {
+					applyThreeToneMapping(
+						rt,
+						root.nativeEngine,
+						node.props.toneMapping ?? 'aces',
+						node.props.exposure ?? 1
+					);
+				}
+				return;
+			}
 			if (node.nativeHandle) {
 				applyThreeTransform(node.nativeHandle, node.props);
+				if (key === 'nativeProps') {
+					applyThreeNativeProps(node.nativeHandle, node.props.nativeProps);
+				}
 				const mat = (node.nativeHandle as { material?: ThreeMaterialLike }).material;
 				if (mat) {
 					if (node.props.color) mat.color?.set?.(node.props.color);

@@ -132,18 +132,39 @@ function drawPixiCardGraphics(g: PixiGraphicsLike, props: SceneNodeDescriptor['p
 		?.stroke?.({ width: 1.5, color: accent, alpha: 0.85 });
 }
 
+const DEFAULT_PIXI_VERTEX_WGSL = `struct VSOut { @builtin(position) position: vec4f, @location(0) vUv: vec2f };
+@vertex fn vs_main(@location(0) aPosition: vec2f, @location(1) aUV: vec2f) -> VSOut {
+  var out: VSOut;
+  out.position = vec4f(aPosition, 0.0, 1.0);
+  out.vUv = aUV;
+  return out;
+}`;
+
+const DEFAULT_PIXI_VERTEX_GLSL = `attribute vec2 aPosition;
+attribute vec2 aUV;
+varying vec2 vUv;
+void main() {
+  vUv = aUV;
+  gl_Position = vec4(aPosition, 0.0, 1.0);
+}`;
+
 /**
  * Maps an engine-agnostic ShaderSource into PixiJS v8 dual-program (`gpu` WGSL + `gl` GLSL) format.
  */
 export function createPixiDualShader(shader: ShaderSource) {
 	return {
 		gpu: {
+			vertex: {
+				source: DEFAULT_PIXI_VERTEX_WGSL,
+				entryPoint: 'vs_main'
+			},
 			fragment: {
 				source: shader.wgsl,
 				entryPoint: 'fs_main'
 			}
 		},
 		gl: {
+			vertex: DEFAULT_PIXI_VERTEX_GLSL,
 			fragment: shader.glsl
 		},
 		resources: {
@@ -186,14 +207,14 @@ await app.init({
 					const resolvedBackend: ResolvedBackend = backend === 'webgpu' ? 'webgpu' : 'webgl2';
 					await app.init?.({
 						canvas,
-						preference: resolvedBackend,
+						preference: resolvedBackend === 'webgpu' ? 'webgpu' : 'webgl',
 						antialias,
+						autoStart: false,
 						clearBeforeRender: true,
 						backgroundAlpha: isTransparent ? 0 : 1,
 						background: isTransparent ? '#000000' : '#060a14',
 						width: canvas.clientWidth || 720,
-						height: canvas.clientHeight || 480,
-						gpuDevice: sharedGpuDevice
+						height: canvas.clientHeight || 480
 					});
 					const extractedDevice = (app as { renderer?: { gpu?: { device?: unknown } } }).renderer
 						?.gpu?.device;
@@ -287,7 +308,15 @@ await app.init({
 						obj = new rt.Sprite();
 					}
 				} else if (
-					(descriptor.type === 'compute' || descriptor.type === 'instanced') &&
+					descriptor.type === 'html' ||
+					descriptor.type === 'environment' ||
+					descriptor.type === 'postprocess'
+				) {
+					return { noop: true, destroy: () => undefined };
+				} else if (
+					(descriptor.type === 'compute' ||
+						descriptor.type === 'instanced' ||
+						descriptor.type === 'line') &&
 					rt.Graphics
 				) {
 					obj = new rt.Graphics();
@@ -305,10 +334,19 @@ await app.init({
 				if (obj) {
 					obj.label = descriptor.name;
 					applyPixiTransform(obj, descriptor.props);
-					if (descriptor.props.shader && rt.Shader?.from) {
-						(obj as Record<string, unknown>).shader = rt.Shader.from(
-							createPixiDualShader(descriptor.props.shader)
-						);
+					if (
+						descriptor.props.shader &&
+						rt.Shader?.from &&
+						descriptor.type !== 'mesh' &&
+						descriptor.type !== 'rigidbody'
+					) {
+						try {
+							(obj as Record<string, unknown>).shader = rt.Shader.from(
+								createPixiDualShader(descriptor.props.shader)
+							);
+						} catch {
+							// Keep standard Pixi Graphics/Container rendering if custom 3D shader is incompatible
+						}
 					}
 					if (
 						descriptor.type === 'asset' &&
@@ -322,9 +360,13 @@ await app.init({
 					stage.addChild(obj);
 
 					const origDestroy = obj.destroy;
-					obj.destroy = (opts?: unknown) => {
+					obj.destroy = () => {
 						stage.removeChild?.(obj);
-						origDestroy?.call(obj, opts ?? { children: true });
+						try {
+							origDestroy?.call(obj);
+						} catch {
+							// Ignore Pixi child destruction errors during rapid adapter swaps
+						}
 					};
 					return obj;
 				}
@@ -399,6 +441,26 @@ await app.init({
 					g.y = height * 0.52 - pos[1] * 75;
 				}
 
+				if (n.type === 'line' && n.nativeHandle && 'clear' in (n.nativeHandle as object)) {
+					const g = n.nativeHandle as PixiGraphicsLike & {
+						moveTo?: (x: number, y: number) => PixiGraphicsLike;
+						lineTo?: (x: number, y: number) => PixiGraphicsLike;
+					};
+					const pts = n.props.points ?? [];
+					g.clear?.();
+					if (pts.length >= 2) {
+						for (let i = 0; i < pts.length; i++) {
+							const p = pts[i];
+							const px =
+								width * 0.5 + (p[0] * Math.cos(orbit.yaw) - p[2] * Math.sin(orbit.yaw)) * 75;
+							const py = height * 0.52 - p[1] * 75;
+							if (i === 0) g.moveTo?.(px, py);
+							else g.lineTo?.(px, py);
+						}
+						g.stroke?.({ color: n.props.color ?? '#38bdf8', width: n.props.lineWidth ?? 2 });
+					}
+				}
+
 				if (n.type === 'instanced' && n.nativeHandle && 'circle' in (n.nativeHandle as object)) {
 					const g = n.nativeHandle as PixiGraphicsLike;
 					const items = resolveInstanceTransforms(n, nodes, elapsed, 256);
@@ -456,8 +518,14 @@ await app.init({
 				}
 			}
 
-			const app = root.nativeEngine as { render?: () => void } | undefined;
-			app?.render?.();
+			const app = root.nativeEngine as { render?: () => void; stage?: unknown } | undefined;
+			if (app?.stage) {
+				try {
+					app.render?.();
+				} catch {
+					// Ignore transient render errors during unmount
+				}
+			}
 			return {
 				drawCalls: Math.max(1, sprites2D + (computeParticles > 0 ? 1 : 0)),
 				sprites2D,

@@ -60,12 +60,13 @@ export function panOrbitTarget(
 	orbit: OrbitState,
 	dx: number,
 	dy: number,
-	sensitivity = 0.0022
+	sensitivity = 0.0022,
+	panLimit = 4.5
 ): Vec3 {
 	const { rightX, rightZ, upX, upY, upZ } = getOrbitCameraBasis(orbit);
 	const scale = orbit.distance * sensitivity;
 	const prev = orbit.target ?? [0, 0, 0];
-	const clamp = (v: number) => Math.max(-4.5, Math.min(4.5, v));
+	const clamp = (v: number) => Math.max(-panLimit, Math.min(panLimit, v));
 	return [
 		clamp(prev[0] - rightX * dx * scale + upX * dy * scale),
 		clamp(prev[1] + upY * dy * scale),
@@ -440,6 +441,33 @@ function projectToScreen(
 	return { x: sx, y: sy, depth: vz, viewPos: [vx, vy, vz] };
 }
 
+/**
+ * Projects a 3D world-space coordinate into 2D canvas pixel coordinates + depth.
+ * Returns `null` when behind the active camera plane.
+ */
+export function projectWorldToScreen(
+	worldPoint: Vec3,
+	orbit: OrbitState,
+	width: number,
+	height: number,
+	fov = 48
+): { x: number; y: number; depth: number } | null {
+	const proj = projectToScreen(worldPoint, orbit, width, height, fov);
+	if (!proj) return null;
+	return { x: proj.x, y: proj.y, depth: proj.depth };
+}
+
+/**
+ * Resolves the world-space position of a node (accounting for parent `<Group>` transforms).
+ */
+export function resolveNodeWorldPosition(
+	node: SceneNodeDescriptor,
+	nodeMap: Map<string, SceneNodeDescriptor>,
+	elapsed = 0
+): Vec3 {
+	return resolveWorldTransform(node, nodeMap, elapsed).position;
+}
+
 function getEnginePalette(engineId: EngineId) {
 	if (engineId === 'babylon') {
 		return {
@@ -640,10 +668,27 @@ export function renderUnifiedScene(
 	ctx.save();
 	ctx.scale(dpr, dpr);
 
+	const envNode = allNodes.find((n) => n.type === 'environment' && n.props.visible !== false);
+	const postNode = allNodes.find((n) => n.type === 'postprocess' && n.props.visible !== false);
+
 	if (options.clear) {
+		const envTop =
+			envNode?.props.envPreset === 'sunset'
+				? '#1f1224'
+				: envNode?.props.envPreset === 'night'
+					? '#040711'
+					: envNode?.props.envPreset === 'studio'
+						? '#101829'
+						: palette.bgTop;
+		const envBottom =
+			envNode?.props.envPreset === 'sunset'
+				? '#2a1622'
+				: envNode?.props.envPreset === 'night'
+					? '#070b18'
+					: palette.bgBottom;
 		const grad = ctx.createLinearGradient(0, 0, 0, height);
-		grad.addColorStop(0, palette.bgTop);
-		grad.addColorStop(1, palette.bgBottom);
+		grad.addColorStop(0, envTop);
+		grad.addColorStop(1, envBottom);
 		ctx.fillStyle = grad;
 		ctx.fillRect(0, 0, width, height);
 
@@ -913,6 +958,57 @@ export function renderUnifiedScene(
 			ctx.strokeStyle = face.stroke;
 			ctx.lineWidth = face.wireframe ? 1.4 : 0.85;
 			ctx.stroke();
+			ctx.restore();
+		}
+
+		// 3D Polylines (<Line>)
+		for (const n of allNodes) {
+			if (n.type !== 'line' || n.props.visible === false || !n.props.points?.length) continue;
+			const pts = n.props.points;
+			const screenPts = pts.map((pt) => projectToScreen(pt, orbit, width, height, cameraFov));
+			ctx.save();
+			ctx.strokeStyle = n.props.color ?? '#38bdf8';
+			ctx.lineWidth = n.props.lineWidth ?? 2;
+			ctx.globalAlpha = n.props.opacity ?? 0.95;
+			if (n.props.dashed) {
+				ctx.setLineDash([6, 4]);
+			}
+			ctx.beginPath();
+			let started = false;
+			for (const sp of screenPts) {
+				if (!sp) continue;
+				if (!started) {
+					ctx.moveTo(sp.x, sp.y);
+					started = true;
+				} else {
+					ctx.lineTo(sp.x, sp.y);
+				}
+			}
+			if (n.props.closed && started) {
+				ctx.closePath();
+			}
+			if (started) {
+				ctx.stroke();
+				drawCalls += 1;
+			}
+			ctx.restore();
+		}
+
+		// Optional thin <PostProcess vignette /> overlay
+		if (postNode?.props.vignette) {
+			ctx.save();
+			const vig = ctx.createRadialGradient(
+				width * 0.5,
+				height * 0.5,
+				Math.min(width, height) * 0.25,
+				width * 0.5,
+				height * 0.5,
+				Math.max(width, height) * 0.72
+			);
+			vig.addColorStop(0, 'rgba(0,0,0,0)');
+			vig.addColorStop(1, 'rgba(0,0,0,0.45)');
+			ctx.fillStyle = vig;
+			ctx.fillRect(0, 0, width, height);
 			ctx.restore();
 		}
 

@@ -1,6 +1,7 @@
 <script module lang="ts">
 	import type { Snippet } from 'svelte';
 	import type {
+		AdapterRootHandle,
 		GeometryKind,
 		PhysicsBodyProps,
 		ShaderSource,
@@ -12,6 +13,7 @@
 	export interface MeshProps {
 		geometry?: GeometryKind;
 		name?: string;
+		ref?: unknown;
 		position?: Vec3;
 		rotation?: Vec3;
 		scale?: Vec3 | number;
@@ -33,6 +35,7 @@
 		castShadow?: boolean;
 		receiveShadow?: boolean;
 		physics?: PhysicsBodyProps;
+		oncreate?: (nativeHandle: unknown, root: AdapterRootHandle) => void;
 		onclick?: (event: USSGPointerEvent) => void;
 		onpointerover?: (event: USSGPointerEvent) => void;
 		onpointerout?: (event: USSGPointerEvent) => void;
@@ -47,6 +50,7 @@
 	let {
 		geometry = 'box',
 		name = 'Mesh',
+		ref = $bindable<unknown>(null),
 		position = [0, 0, 0],
 		rotation = [0, 0, 0],
 		scale = [1, 1, 1],
@@ -68,6 +72,7 @@
 		castShadow = true,
 		receiveShadow = true,
 		physics,
+		oncreate,
 		onclick,
 		onpointerover,
 		onpointerout,
@@ -102,13 +107,19 @@
 				castShadow,
 				receiveShadow,
 				physics,
+				oncreate,
 				onclick,
 				onpointerover,
 				onpointerout,
 				ondrag
 			}
 		}),
-		{ provideParentContext: true }
+		{
+			provideParentContext: true,
+			onRef: (handle) => {
+				ref = handle;
+			}
+		}
 	);
 </script>
 

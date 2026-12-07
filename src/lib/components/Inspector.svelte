@@ -1,22 +1,116 @@
 <script module lang="ts">
 	export interface InspectorProps {
 		open?: boolean;
+		gizmos?: boolean;
 		position?: 'right' | 'left';
 		class?: string;
 	}
 </script>
 
 <script lang="ts">
-	import { useStage } from '../core/context.svelte.js';
+	import { useStage, useTick } from '../core/context.svelte.js';
+	import { projectWorldToScreen, resolveNodeWorldPosition } from '../core/renderer-engine.js';
 	import type { Vec3 } from '../core/types.js';
 
 	let {
 		open = $bindable(true),
+		gizmos = $bindable(false),
 		position = 'right',
 		class: className = ''
 	}: InspectorProps = $props();
 
 	const stage = useStage();
+	let copiedJson = $state(false);
+	let gizmoScreen = $state<{
+		origin: { x: number; y: number };
+		axes: Array<{ axis: 0 | 1 | 2; label: string; color: string; x: number; y: number }>;
+	} | null>(null);
+	let gizmoDrag = $state<{
+		axis: 0 | 1 | 2;
+		startClientX: number;
+		startClientY: number;
+		startPos: Vec3;
+		dx: number;
+		dy: number;
+	} | null>(null);
+
+	useTick((_dt, elapsed) => {
+		if (!gizmos || !selectedNode) {
+			if (gizmoScreen !== null) gizmoScreen = null;
+			return;
+		}
+		const canvas = stage.rootHandle?.canvas;
+		const w = canvas?.clientWidth || canvas?.width || 720;
+		const h = canvas?.clientHeight || canvas?.height || 480;
+		const worldOrigin = resolveNodeWorldPosition(selectedNode, stage.nodes, elapsed);
+		const oProj = projectWorldToScreen(worldOrigin, stage.orbit, w, h);
+		if (!oProj) {
+			gizmoScreen = null;
+			return;
+		}
+		const specs: Array<{ axis: 0 | 1 | 2; label: string; color: string; delta: Vec3 }> = [
+			{ axis: 0, label: 'X', color: '#f43f5e', delta: [0.85, 0, 0] },
+			{ axis: 1, label: 'Y', color: '#10b981', delta: [0, 0.85, 0] },
+			{ axis: 2, label: 'Z', color: '#38bdf8', delta: [0, 0, 0.85] }
+		];
+		const axes: Array<{ axis: 0 | 1 | 2; label: string; color: string; x: number; y: number }> = [];
+		for (const s of specs) {
+			const pt = projectWorldToScreen(
+				[worldOrigin[0] + s.delta[0], worldOrigin[1] + s.delta[1], worldOrigin[2] + s.delta[2]],
+				stage.orbit,
+				w,
+				h
+			);
+			if (pt) {
+				axes.push({ axis: s.axis, label: s.label, color: s.color, x: pt.x, y: pt.y });
+			}
+		}
+		gizmoScreen = { origin: { x: oProj.x, y: oProj.y }, axes };
+	}, 25);
+
+	function startGizmoDrag(axis: 0 | 1 | 2, axScreen: { x: number; y: number }, e: PointerEvent) {
+		if (!selectedNode || !gizmoScreen) return;
+		e.stopPropagation();
+		(e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId);
+		const len = Math.max(
+			1,
+			Math.hypot(axScreen.x - gizmoScreen.origin.x, axScreen.y - gizmoScreen.origin.y)
+		);
+		gizmoDrag = {
+			axis,
+			startClientX: e.clientX,
+			startClientY: e.clientY,
+			startPos: [...(selectedNode.props.position ?? [0, 0, 0])] as Vec3,
+			dx: (axScreen.x - gizmoScreen.origin.x) / len,
+			dy: (axScreen.y - gizmoScreen.origin.y) / len
+		};
+	}
+
+	function moveGizmoDrag(e: PointerEvent) {
+		if (!gizmoDrag || !selectedNode) return;
+		e.stopPropagation();
+		const projPx =
+			(e.clientX - gizmoDrag.startClientX) * gizmoDrag.dx +
+			(e.clientY - gizmoDrag.startClientY) * gizmoDrag.dy;
+		const next: Vec3 = [...gizmoDrag.startPos] as Vec3;
+		next[gizmoDrag.axis] = Number((gizmoDrag.startPos[gizmoDrag.axis] + projPx * 0.015).toFixed(2));
+		stage.updateNodeProps(selectedNode.id, { position: next });
+	}
+
+	function endGizmoDrag(e: PointerEvent) {
+		if (!gizmoDrag) return;
+		e.stopPropagation();
+		gizmoDrag = null;
+	}
+
+	function copySceneJson() {
+		const json = stage.exportSceneJson();
+		void navigator.clipboard?.writeText(json).catch(() => undefined);
+		copiedJson = true;
+		setTimeout(() => {
+			copiedJson = false;
+		}, 1600);
+	}
 
 	let nodeList = $derived(Array.from(stage.nodes.values()));
 	let selectedNode = $derived(
@@ -45,6 +139,40 @@
 		stage.updateNodeProps(selectedNode.id, { position: next });
 	}
 </script>
+
+<!-- Opt-In Viewport 3D Axis Transform Gizmos -->
+{#if gizmos && gizmoScreen && selectedNode}
+	<svg
+		class="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-visible"
+		aria-hidden="true"
+	>
+		{#each gizmoScreen.axes as ax (ax.label)}
+			<line
+				x1={gizmoScreen.origin.x}
+				y1={gizmoScreen.origin.y}
+				x2={ax.x}
+				y2={ax.y}
+				stroke={ax.color}
+				stroke-width="2"
+				stroke-linecap="round"
+			/>
+		{/each}
+	</svg>
+	{#each gizmoScreen.axes as ax (ax.label)}
+		<button
+			type="button"
+			aria-label="Drag {ax.label} axis"
+			class="pointer-events-auto absolute z-20 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border border-white/60 text-[10px] font-bold text-white shadow-md active:cursor-grabbing"
+			style="left: {ax.x}px; top: {ax.y}px; background-color: {ax.color};"
+			onpointerdown={(e) => startGizmoDrag(ax.axis, ax, e)}
+			onpointermove={moveGizmoDrag}
+			onpointerup={endGizmoDrag}
+			onpointercancel={endGizmoDrag}
+		>
+			{ax.label}
+		</button>
+	{/each}
+{/if}
 
 <!-- Toggle Button -->
 <div
@@ -347,9 +475,25 @@
 			{/if}
 		</div>
 
-		<!-- HMR & Physics Test Actions -->
+		<!-- HMR, Gizmo, Scene JSON & Physics Test Actions -->
 		<div class="space-y-1.5 border-t border-white/10 p-2.5">
 			{#if stage.physics.rigidBodiesCount > 0}
+				<div class="grid grid-cols-2 gap-1.5">
+					<button
+						type="button"
+						class="flex items-center justify-center gap-1 rounded-lg bg-white/8 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/15"
+						onclick={() => (stage.physics.enabled = !stage.physics.enabled)}
+					>
+						{stage.physics.enabled ? 'Pause Physics' : 'Play Physics'}
+					</button>
+					<button
+						type="button"
+						class="flex items-center justify-center gap-1 rounded-lg bg-white/8 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/15"
+						onclick={() => stage.physics.step(Array.from(stage.nodes.values()), 1 / 60, 0)}
+					>
+						Step 1/60s
+					</button>
+				</div>
 				<button
 					type="button"
 					class="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500/18 px-2.5 py-1.5 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/28"
@@ -369,6 +513,22 @@
 					Impulse RigidBodies ({stage.physics.collisionCount} hits)
 				</button>
 			{/if}
+			<div class="grid grid-cols-2 gap-1.5">
+				<button
+					type="button"
+					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/12"
+					onclick={() => (gizmos = !gizmos)}
+				>
+					Gizmos: {gizmos ? 'ON' : 'OFF'}
+				</button>
+				<button
+					type="button"
+					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/12"
+					onclick={copySceneJson}
+				>
+					{copiedJson ? 'Copied JSON' : 'Scene JSON'}
+				</button>
+			</div>
 			<button
 				type="button"
 				class="flex w-full items-center justify-center gap-1.5 rounded-lg bg-orange-500/18 px-2.5 py-1.5 text-xs font-medium text-orange-300 transition-colors hover:bg-orange-500/28"
