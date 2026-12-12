@@ -71,6 +71,11 @@ export interface ThreeRuntimeNamespace {
 	ACESFilmicToneMapping?: number;
 	NeutralToneMapping?: number;
 	NoToneMapping?: number;
+	EquirectangularReflectionMapping?: number;
+	PMREMGenerator?: new (renderer: unknown) => {
+		fromEquirectangular?: (tex: unknown) => { texture?: { dispose?: () => void } };
+		dispose?: () => void;
+	};
 	Group?: new () => { add?: (obj: unknown) => void; remove?: (obj: unknown) => void };
 	PerspectiveCamera?: new (
 		fov: number,
@@ -104,6 +109,8 @@ export interface ThreeRuntimeNamespace {
 	BufferGeometry?: new () => {
 		setAttribute?: (name: string, attr: unknown) => void;
 		getAttribute?: (name: string) => { array?: Float32Array; needsUpdate?: boolean } | undefined;
+		setIndex?: (index: number[] | Uint16Array | Uint32Array) => void;
+		computeVertexNormals?: () => void;
 		dispose?: () => void;
 	};
 	Float32BufferAttribute?: new (array: Float32Array | number[], itemSize: number) => object;
@@ -379,6 +386,69 @@ function applyThreeToneMapping(
 	}
 }
 
+function createThreeProceduralEnvironment(
+	rt: ThreeRuntimeNamespace,
+	renderer: unknown,
+	preset: string
+): { texture: unknown; dispose: () => void } | null {
+	if (!rt.CanvasTexture || typeof document === 'undefined') return null;
+	const canvas = document.createElement('canvas');
+	canvas.width = 128;
+	canvas.height = 64;
+	const ctx = canvas.getContext('2d');
+	if (!ctx) return null;
+
+	const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+	if (preset === 'night') {
+		grad.addColorStop(0, '#09112b');
+		grad.addColorStop(0.5, '#1e293b');
+		grad.addColorStop(1, '#020617');
+	} else if (preset === 'sunset') {
+		grad.addColorStop(0, '#311042');
+		grad.addColorStop(0.45, '#f97316');
+		grad.addColorStop(0.6, '#7c2d12');
+		grad.addColorStop(1, '#0f172a');
+	} else {
+		grad.addColorStop(0, '#e0f2fe');
+		grad.addColorStop(0.45, '#38bdf8');
+		grad.addColorStop(0.55, '#1e293b');
+		grad.addColorStop(1, '#090d16');
+	}
+	ctx.fillStyle = grad;
+	ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+	// Softbox highlights for crisp PBR specular reflections
+	ctx.fillStyle = preset === 'night' ? 'rgba(99, 102, 241, 0.7)' : 'rgba(255, 255, 255, 0.85)';
+	ctx.fillRect(22, 10, 26, 12);
+	ctx.fillStyle = preset === 'sunset' ? 'rgba(251, 146, 60, 0.8)' : 'rgba(56, 189, 248, 0.65)';
+	ctx.fillRect(82, 14, 24, 10);
+
+	const rawTex = new rt.CanvasTexture(canvas) as {
+		mapping?: number;
+		dispose?: () => void;
+	};
+	if (rt.EquirectangularReflectionMapping !== undefined) {
+		rawTex.mapping = rt.EquirectangularReflectionMapping;
+	}
+
+	if (rt.PMREMGenerator && renderer) {
+		try {
+			const pmrem = new rt.PMREMGenerator(renderer);
+			const pmremTarget = pmrem.fromEquirectangular?.(rawTex);
+			rawTex.dispose?.();
+			pmrem.dispose?.();
+			if (pmremTarget?.texture) {
+				const envTex = pmremTarget.texture;
+				return { texture: envTex, dispose: () => envTex.dispose?.() };
+			}
+		} catch {
+			// Fall back to direct equirectangular CanvasTexture when PMREM is unavailable
+		}
+	}
+
+	return { texture: rawTex, dispose: () => rawTex.dispose?.() };
+}
+
 export function createThreeTslBinding(shader: ShaderSource, backend: ResolvedBackend) {
 	return {
 		compiler: 'Three Shading Language (TSL)',
@@ -498,16 +568,16 @@ const scene = new THREE.Scene();`,
 				}
 
 				if (descriptor.type === 'environment') {
+					const preset = descriptor.props.envPreset ?? 'studio';
 					const presetBg: Record<string, string> = {
 						studio: '#0b1222',
 						night: '#040712',
 						sunset: '#1f1224'
 					};
 					if (descriptor.props.envBackground !== false && rt.Color) {
-						scene.background = new rt.Color(
-							presetBg[descriptor.props.envPreset ?? 'studio'] ?? '#0b1222'
-						);
+						scene.background = new rt.Color(presetBg[preset] ?? '#0b1222');
 					}
+					let createdEnv: { texture: unknown; dispose: () => void } | null = null;
 					if (descriptor.props.envUrl && rt.RGBELoader) {
 						const loader = new rt.RGBELoader();
 						void loader
@@ -516,6 +586,14 @@ const scene = new THREE.Scene();`,
 								scene.environment = envTex;
 							})
 							.catch(() => undefined);
+					} else {
+						createdEnv = createThreeProceduralEnvironment(rt, root.nativeEngine, preset);
+						if (createdEnv) {
+							scene.environment = createdEnv.texture;
+						}
+					}
+					if (descriptor.props.envIntensity !== undefined) {
+						(scene as Record<string, unknown>).environmentIntensity = descriptor.props.envIntensity;
 					}
 					applyThreeToneMapping(
 						rt,
@@ -523,7 +601,18 @@ const scene = new THREE.Scene();`,
 						descriptor.props.toneMapping ?? 'aces',
 						descriptor.props.exposure ?? 1
 					);
-					return { environment: true, dispose: () => undefined };
+					return {
+						environment: true,
+						environmentTexture: createdEnv?.texture ?? scene.environment,
+						dispose: () => {
+							if (createdEnv) {
+								if (scene.environment === createdEnv.texture) {
+									scene.environment = null;
+								}
+								createdEnv.dispose();
+							}
+						}
+					};
 				}
 
 				if (descriptor.type === 'postprocess') {
@@ -572,8 +661,36 @@ const scene = new THREE.Scene();`,
 						icosahedron: rt.IcosahedronGeometry,
 						plane: rt.PlaneGeometry
 					};
-					const GeomCtor = geomMap[descriptor.props.geometry ?? 'box'] ?? rt.BoxGeometry;
-					geom = GeomCtor ? new GeomCtor() : undefined;
+					if (descriptor.props.customGeometry && rt.BufferGeometry && rt.Float32BufferAttribute) {
+						const custom = descriptor.props.customGeometry;
+						const bg = new rt.BufferGeometry();
+						const posArr =
+							custom.positions instanceof Float32Array
+								? custom.positions
+								: new Float32Array(custom.positions);
+						bg.setAttribute?.('position', new rt.Float32BufferAttribute(posArr, 3));
+						if (custom.normals?.length) {
+							const normArr =
+								custom.normals instanceof Float32Array
+									? custom.normals
+									: new Float32Array(custom.normals);
+							bg.setAttribute?.('normal', new rt.Float32BufferAttribute(normArr, 3));
+						} else {
+							bg.computeVertexNormals?.();
+						}
+						if (custom.uvs?.length) {
+							const uvArr =
+								custom.uvs instanceof Float32Array ? custom.uvs : new Float32Array(custom.uvs);
+							bg.setAttribute?.('uv', new rt.Float32BufferAttribute(uvArr, 2));
+						}
+						if (custom.indices?.length) {
+							bg.setIndex?.(Array.from(custom.indices));
+						}
+						geom = bg;
+					} else {
+						const GeomCtor = geomMap[descriptor.props.geometry ?? 'box'] ?? rt.BoxGeometry;
+						geom = GeomCtor ? new GeomCtor() : undefined;
+					}
 					if (descriptor.props.shader && rt.ShaderMaterial) {
 						const tslBinding = createThreeTslBinding(descriptor.props.shader, root.backend);
 						const opacity = descriptor.props.opacity ?? 1;

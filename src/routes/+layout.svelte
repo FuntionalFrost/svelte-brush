@@ -46,12 +46,29 @@
 			onSelect: () => jumpTo('studio')
 		},
 		{
+			id: 'examples',
+			label: 'Interactive Scene Recipes (/examples)',
+			description: 'Product Configurator, Hybrid 3D+HUD, Compute Swarm & Dual-Engine Parity',
+			icon: 'sparkles',
+			group: 'Interactive',
+			onSelect: () => void goto(resolve('/examples'))
+		},
+		{
 			id: 'native-demos',
 			label: 'Live Native Engine Demos',
 			description: 'Run real Three.js, PixiJS v8 & Babylon.js 9 runtimes in browser',
 			icon: 'bolt',
 			group: 'Interactive',
 			onSelect: () => void goto(resolve('/demos'))
+		},
+		{
+			id: 'docs',
+			label: 'API Reference & Docs (/docs)',
+			description:
+				'Primitives (<Html>, <Environment>, <PostProcess>, <Line>), customGeometry & Rapier',
+			icon: 'book',
+			group: 'Documentation',
+			onSelect: () => void goto(resolve('/docs'))
 		},
 		{
 			id: 'architecture',

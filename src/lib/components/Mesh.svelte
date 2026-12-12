@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import type {
 		AdapterRootHandle,
+		CustomGeometryData,
 		GeometryKind,
 		PhysicsBodyProps,
 		ShaderSource,
@@ -12,6 +13,7 @@
 
 	export interface MeshProps {
 		geometry?: GeometryKind;
+		customGeometry?: CustomGeometryData;
 		name?: string;
 		ref?: unknown;
 		position?: Vec3;
@@ -49,6 +51,7 @@
 
 	let {
 		geometry = 'box',
+		customGeometry,
 		name = 'Mesh',
 		ref = $bindable<unknown>(null),
 		position = [0, 0, 0],
@@ -86,6 +89,7 @@
 			name,
 			props: {
 				geometry,
+				customGeometry,
 				position: [...position] as Vec3,
 				rotation: [...rotation] as Vec3,
 				scale,

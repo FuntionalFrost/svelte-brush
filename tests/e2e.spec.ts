@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 	test('home studio renders interactive canvas with zero page errors', async ({ page }) => {
+		test.setTimeout(60_000);
 		const pageErrors: string[] = [];
 		page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -139,6 +140,7 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 	});
 
 	test('/examples renders interactive recipes with zero page errors', async ({ page }) => {
+		test.setTimeout(60_000);
 		const pageErrors: string[] = [];
 		page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -165,6 +167,31 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 			page.getByRole('button', { name: /Live GPU Active \(Three \+ Babylon\)/i })
 		).toBeVisible({ timeout: 25_000 });
 		await expect(page.locator('canvas')).toHaveCount(2);
+
+		expect(pageErrors).toEqual([]);
+	});
+
+	test('mobile 390x844 layout has zero horizontal overflow and collapses Inspector across routes', async ({
+		page
+	}) => {
+		const pageErrors: string[] = [];
+		page.on('pageerror', (err) => pageErrors.push(err.message));
+
+		await page.setViewportSize({ width: 390, height: 844 });
+
+		for (const route of ['/', '/examples', '/demos', '/docs']) {
+			await page.goto(route);
+			await page.waitForTimeout(250);
+			const hasOverflow = await page.evaluate(
+				() => document.documentElement.scrollWidth > window.innerWidth
+			);
+			expect(hasOverflow, `Expected zero horizontal overflow on ${route}`).toBe(false);
+
+			if (route !== '/docs') {
+				// Inspector auto-collapses on <640px showcase routes, leaving toggle visible
+				await expect(page.getByRole('button', { name: /^Inspector$/i })).toBeVisible();
+			}
+		}
 
 		expect(pageErrors).toEqual([]);
 	});

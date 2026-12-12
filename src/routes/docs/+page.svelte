@@ -96,9 +96,9 @@ export const load: PageLoad = async ({ fetch }) => {
 		{
 			name: '<Mesh>, <InstancedMesh>, <Group> & <Light>',
 			props:
-				'geometry, count, instances, computeSource, map, normalMap, roughnessMap, aoMap, uvScale, shader, castShadow, receiveShadow, ondrag',
+				'geometry, customGeometry, count, instances, computeSource, map, normalMap, roughnessMap, aoMap, uvScale, shader, castShadow, receiveShadow, ondrag',
 			notes:
-				'Cross-engine hierarchical 3D transforms, PBR texture maps, native InstancedMesh / thinInstance batches, directional/point shadows, and node-level ondrag interaction.'
+				'Cross-engine hierarchical 3D transforms, custom vertex/index BufferGeometry (customGeometry), PBR texture maps, native InstancedMesh / thinInstance batches, directional/point shadows, and node-level ondrag interaction.'
 		},
 		{
 			name: '<RigidBody>',

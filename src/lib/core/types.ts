@@ -19,6 +19,13 @@ export type JointKind = 'distance' | 'ball-socket' | 'hinge';
 export type EnvironmentPreset = 'studio' | 'night' | 'sunset';
 export type ToneMappingMode = 'aces' | 'neutral' | 'none';
 
+export interface CustomGeometryData {
+	positions: number[] | Float32Array;
+	indices?: number[] | Uint16Array | Uint32Array;
+	normals?: number[] | Float32Array;
+	uvs?: number[] | Float32Array;
+}
+
 export interface CameraFlyToOptions {
 	target?: Vec3;
 	distance?: number;
@@ -160,6 +167,7 @@ export interface SceneNodeProps {
 
 	// 3D Geometry & Material
 	geometry?: GeometryKind;
+	customGeometry?: CustomGeometryData;
 	color?: string;
 	wireframe?: boolean;
 	metalness?: number;

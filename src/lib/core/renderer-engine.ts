@@ -1,5 +1,6 @@
 import type {
 	ComputeMode,
+	CustomGeometryData,
 	EngineId,
 	GeometryKind,
 	InstanceTransform,
@@ -160,6 +161,25 @@ function shadeColor(
 	const sg = Math.min(255, Math.round(g * intensity + specular * 210 + eg * 0.35));
 	const sb = Math.min(255, Math.round(b * intensity + specular * 225 + eb * 0.35));
 	return `rgb(${sr}, ${sg}, ${sb})`;
+}
+
+function buildCustomGeometry(custom: CustomGeometryData): GeometryData {
+	const pos = custom.positions;
+	const vertices: Vec3[] = [];
+	for (let i = 0; i + 2 < pos.length; i += 3) {
+		vertices.push([pos[i], pos[i + 1], pos[i + 2]]);
+	}
+	const faces: number[][] = [];
+	if (custom.indices && custom.indices.length >= 3) {
+		for (let i = 0; i + 2 < custom.indices.length; i += 3) {
+			faces.push([custom.indices[i], custom.indices[i + 1], custom.indices[i + 2]]);
+		}
+	} else {
+		for (let i = 0; i + 2 < vertices.length; i += 3) {
+			faces.push([i, i + 1, i + 2]);
+		}
+	}
+	return { vertices, faces };
 }
 
 function getGeometry(kind: GeometryKind): GeometryData {
@@ -873,7 +893,9 @@ export function renderUnifiedScene(
 			const transform = resolveWorldTransform(n, nodeMap, elapsed);
 			if (!transform.visible) continue;
 
-			const geom = getGeometry(n.props.geometry ?? 'box');
+			const geom = n.props.customGeometry
+				? buildCustomGeometry(n.props.customGeometry)
+				: getGeometry(n.props.geometry ?? 'box');
 			const isSelected = state.selectedNodeId === n.id;
 			const isHovered = state.hoveredNodeId === n.id;
 			const baseColor = n.props.color ?? palette.accent;

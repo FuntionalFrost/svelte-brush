@@ -35,6 +35,7 @@
 		threeAdapter,
 		type BabylonRuntimeNamespace,
 		type ComputeMode,
+		type CustomGeometryData,
 		type RenderAdapter,
 		type StageController,
 		type ThreeRuntimeNamespace,
@@ -104,6 +105,13 @@
 		const a = (i / 24) * Math.PI * 2;
 		return [Math.cos(a) * 2.25, -0.45, Math.sin(a) * 2.25];
 	});
+
+	const pedestalPyramid: CustomGeometryData = {
+		positions: [
+			-0.9, -1.25, 0.9, 0.9, -1.25, 0.9, 0.9, -1.25, -0.9, -0.9, -1.25, -0.9, 0, -0.65, 0
+		],
+		indices: [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4, 0, 3, 2, 0, 2, 1]
+	};
 
 	const recipeMeta: Record<
 		RecipeId,
@@ -332,6 +340,14 @@
 					</Mesh>
 					<Mesh name="Shield Torus" geometry="torus" scale={1.55} wireframe color="#818cf8" />
 				</Group>
+				<Mesh
+					name="Custom Pedestal"
+					customGeometry={pedestalPyramid}
+					color="#334155"
+					metalness={0.65}
+					roughness={0.28}
+					autoRotate={false}
+				/>
 				<Mesh
 					name="Draggable Calibration Probe"
 					geometry="sphere"

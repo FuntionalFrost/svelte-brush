@@ -2424,4 +2424,182 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 		expect(lineSpy).toHaveBeenCalledOnce();
 		tAdapter.destroyRoot(tRoot);
 	});
+
+	it('wires customGeometry buffers, procedural IBL, and Babylon DefaultRenderingPipeline bloom', async () => {
+		const threeAttrs: Record<string, unknown> = {};
+		let threeIndices: unknown = null;
+		let computedThreeNormals = false;
+
+		class MockBufferGeometry {
+			setAttribute(name: string, attr: unknown) {
+				threeAttrs[name] = attr;
+			}
+			setIndex(idx: unknown) {
+				threeIndices = idx;
+			}
+			computeVertexNormals() {
+				computedThreeNormals = true;
+			}
+			dispose = vi.fn();
+		}
+
+		const tAdapter = createThreeAdapter({
+			runtime: {
+				Scene: class {
+					add = vi.fn();
+					remove = vi.fn();
+				},
+				WebGLRenderer: class {
+					setSize = vi.fn();
+					render = vi.fn();
+					dispose = vi.fn();
+				},
+				PerspectiveCamera: class {
+					position = { set: vi.fn() };
+					lookAt = vi.fn();
+				},
+				BufferGeometry: MockBufferGeometry,
+				Float32BufferAttribute: class {
+					constructor(
+						public array: Float32Array | number[],
+						public itemSize: number
+					) {}
+				},
+				MeshStandardMaterial: class {
+					dispose = vi.fn();
+				},
+				Mesh: class {
+					constructor(
+						public geometry: unknown,
+						public material: unknown
+					) {}
+					dispose = vi.fn();
+				}
+			}
+		});
+		const tRoot = await tAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		tAdapter.createNode(tRoot, {
+			id: 'custom-three',
+			type: 'mesh',
+			name: 'CustomPyramid',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 3,
+			createdAt: 0,
+			props: {
+				customGeometry: {
+					positions: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+					indices: [0, 1, 2]
+				}
+			}
+		});
+		expect(threeAttrs.position).toBeDefined();
+		expect(threeIndices).toEqual([0, 1, 2]);
+		expect(computedThreeNormals).toBe(true);
+		tAdapter.destroyRoot(tRoot);
+
+		const pipelineDispose = vi.fn();
+		const envDispose = vi.fn();
+		let babylonAppliedToMesh = false;
+		let babylonPipelineConfig: { bloomEnabled?: boolean; bloomWeight?: number } = {};
+
+		class MockBabylonPipeline {
+			bloomEnabled = false;
+			bloomThreshold = 0;
+			bloomWeight = 0;
+			fxaaEnabled = false;
+			imageProcessingEnabled = false;
+			dispose = pipelineDispose;
+		}
+		class MockBabylonPipelineFactory extends MockBabylonPipeline {
+			constructor() {
+				super();
+				const inst = new MockBabylonPipeline();
+				babylonPipelineConfig = inst;
+				return inst;
+			}
+		}
+
+		const bAdapter = createBabylonAdapter({
+			runtime: {
+				Engine: class {
+					dispose = vi.fn();
+				},
+				Scene: class {
+					cameras: unknown[] = [];
+					render = vi.fn();
+					dispose = vi.fn();
+					createDefaultEnvironment() {
+						return { dispose: envDispose };
+					}
+				},
+				Mesh: class {
+					dispose = vi.fn();
+				},
+				VertexData: Object.assign(
+					class {
+						positions?: number[] | Float32Array;
+						indices?: number[] | Uint16Array | Uint32Array;
+						normals?: number[] | Float32Array;
+						applyToMesh() {
+							babylonAppliedToMesh = true;
+						}
+					},
+					{
+						ComputeNormals: vi.fn()
+					}
+				),
+				DefaultRenderingPipeline: MockBabylonPipelineFactory
+			}
+		});
+		const bRoot = await bAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		const envHandle = bAdapter.createNode(bRoot, {
+			id: 'b-env',
+			type: 'environment',
+			name: 'Env',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { envPreset: 'studio' }
+		}) as { hasProceduralEnv?: boolean; dispose?: () => void };
+		expect(envHandle.hasProceduralEnv).toBe(true);
+
+		const ppHandle = bAdapter.createNode(bRoot, {
+			id: 'b-pp',
+			type: 'postprocess',
+			name: 'PP',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { bloom: true, bloomIntensity: 0.72 }
+		}) as { hasBloomPipeline?: boolean; dispose?: () => void };
+		expect(ppHandle.hasBloomPipeline).toBe(true);
+		expect(babylonPipelineConfig.bloomEnabled).toBe(true);
+		expect(babylonPipelineConfig.bloomWeight).toBe(0.72);
+
+		bAdapter.createNode(bRoot, {
+			id: 'b-custom',
+			type: 'mesh',
+			name: 'CustomTri',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 2,
+			createdAt: 0,
+			props: {
+				customGeometry: {
+					positions: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+					indices: [0, 1, 2]
+				}
+			}
+		});
+		expect(babylonAppliedToMesh).toBe(true);
+
+		envHandle.dispose?.();
+		ppHandle.dispose?.();
+		expect(envDispose).toHaveBeenCalledOnce();
+		expect(pipelineDispose).toHaveBeenCalledOnce();
+		bAdapter.destroyRoot(bRoot);
+	});
 });

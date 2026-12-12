@@ -122,6 +122,34 @@ export interface BabylonRuntimeNamespace {
 		update?: () => void;
 		dispose?: () => void;
 	};
+	Mesh?: new (name: string, scene: unknown) => { dispose?: () => void };
+	VertexData?: {
+		new (): {
+			positions?: number[] | Float32Array;
+			indices?: number[] | Uint16Array | Uint32Array;
+			normals?: number[] | Float32Array;
+			uvs?: number[] | Float32Array;
+			applyToMesh?: (mesh: unknown) => void;
+		};
+		ComputeNormals?: (
+			positions: number[] | Float32Array,
+			indices: number[] | Uint16Array | Uint32Array,
+			normals: number[]
+		) => void;
+	};
+	DefaultRenderingPipeline?: new (
+		name: string,
+		hdr: boolean,
+		scene: unknown,
+		cameras?: unknown[]
+	) => {
+		bloomEnabled?: boolean;
+		bloomThreshold?: number;
+		bloomWeight?: number;
+		fxaaEnabled?: boolean;
+		imageProcessingEnabled?: boolean;
+		dispose?: () => void;
+	};
 	SceneLoader?: {
 		ImportMeshAsync?: (
 			meshNames: string,
@@ -725,6 +753,10 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 					const sceneRec = root.nativeScene as {
 						clearColor?: unknown;
 						environmentIntensity?: number;
+						cameras?: unknown[];
+						createDefaultEnvironment?: (opts?: Record<string, unknown>) => {
+							dispose?: () => void;
+						} | null;
 						imageProcessingConfiguration?: {
 							toneMappingEnabled?: boolean;
 							toneMappingType?: number;
@@ -732,6 +764,16 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 							vignetteEnabled?: boolean;
 						};
 					};
+					let envHelper: { dispose?: () => void } | null = null;
+					let pipeline: {
+						bloomEnabled?: boolean;
+						bloomThreshold?: number;
+						bloomWeight?: number;
+						fxaaEnabled?: boolean;
+						imageProcessingEnabled?: boolean;
+						dispose?: () => void;
+					} | null = null;
+
 					if (descriptor.type === 'environment') {
 						if (
 							descriptor.props.envPreset &&
@@ -746,8 +788,39 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 							const [r, g, b] = bgMap[descriptor.props.envPreset] ?? bgMap.studio;
 							sceneRec.clearColor = new rt.Color4(r, g, b, 1);
 						}
+						if (
+							!descriptor.props.envUrl &&
+							typeof sceneRec.createDefaultEnvironment === 'function'
+						) {
+							try {
+								envHelper =
+									sceneRec.createDefaultEnvironment({
+										createGround: false,
+										createSkybox: false,
+										environmentTextureSize: 128
+									}) ?? null;
+							} catch {
+								// Ignore in mock/headless scenes without full Engine capabilities
+							}
+						}
 						if (descriptor.props.envIntensity !== undefined) {
 							sceneRec.environmentIntensity = descriptor.props.envIntensity;
+						}
+					} else if (descriptor.type === 'postprocess' && rt.DefaultRenderingPipeline) {
+						try {
+							pipeline = new rt.DefaultRenderingPipeline(
+								`${descriptor.name}_pipeline`,
+								true,
+								root.nativeScene,
+								sceneRec.cameras ?? []
+							);
+							pipeline.bloomEnabled = descriptor.props.bloom ?? true;
+							pipeline.bloomThreshold = descriptor.props.bloomThreshold ?? 0.75;
+							pipeline.bloomWeight = descriptor.props.bloomIntensity ?? 0.45;
+							pipeline.fxaaEnabled = descriptor.props.fxaa ?? true;
+							pipeline.imageProcessingEnabled = true;
+						} catch {
+							pipeline = null;
 						}
 					}
 					const ipc = sceneRec.imageProcessingConfiguration;
@@ -760,7 +833,15 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 							ipc.vignetteEnabled = descriptor.props.vignette;
 						}
 					}
-					return { [descriptor.type]: true, dispose: () => undefined };
+					return {
+						[descriptor.type]: true,
+						hasBloomPipeline: Boolean(pipeline),
+						hasProceduralEnv: Boolean(envHelper),
+						dispose: () => {
+							pipeline?.dispose?.();
+							envHelper?.dispose?.();
+						}
+					};
 				}
 
 				if (descriptor.type === 'line' && rt.MeshBuilder?.CreateLines && rt.Vector3) {
@@ -892,7 +973,32 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 						? className
 						: geomMethodMap[descriptor.props.geometry ?? 'box'];
 
-				if (rt.MeshBuilder && builderKey && typeof rt.MeshBuilder[builderKey] === 'function') {
+				if (descriptor.props.customGeometry && rt.Mesh && rt.VertexData) {
+					const custom = descriptor.props.customGeometry;
+					const customMesh = new rt.Mesh(descriptor.name, root.nativeScene);
+					const vd = new rt.VertexData();
+					vd.positions = Array.from(custom.positions);
+					const indices = custom.indices?.length
+						? Array.from(custom.indices)
+						: Array.from({ length: Math.floor(custom.positions.length / 3) }, (_, i) => i);
+					vd.indices = indices;
+					if (custom.normals?.length) {
+						vd.normals = Array.from(custom.normals);
+					} else if (typeof rt.VertexData.ComputeNormals === 'function') {
+						const computedNormals: number[] = [];
+						rt.VertexData.ComputeNormals(vd.positions, indices, computedNormals);
+						vd.normals = computedNormals;
+					}
+					if (custom.uvs?.length) {
+						vd.uvs = Array.from(custom.uvs);
+					}
+					vd.applyToMesh?.(customMesh);
+					nativeObj = customMesh;
+				} else if (
+					rt.MeshBuilder &&
+					builderKey &&
+					typeof rt.MeshBuilder[builderKey] === 'function'
+				) {
 					const builderOpts: Record<string, unknown> =
 						descriptor.props.geometry === 'torus'
 							? { diameter: 1.35, thickness: 0.14, tessellation: 36 }
