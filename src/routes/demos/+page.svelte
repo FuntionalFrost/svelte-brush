@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { Badge, Button, Callout, Card, CodeBlock, Container } from 'yaxa-svelte';
 	import {
+		Asset,
 		Camera,
 		Compute,
 		createBabylonAdapter,
@@ -16,17 +17,18 @@
 		Layer,
 		Light,
 		Mesh,
+		PostProcess,
 		RigidBody,
 		Sprite,
 		Stage,
 		Text,
-		type BabylonRuntimeNamespace,
 		type PixiRuntimeNamespace,
 		type RenderAdapter,
 		type StageController,
-		type ThreeRuntimeNamespace,
 		type USSGPointerEvent
 	} from '#lib';
+	import { createRapierBackend } from '#lib/rapier/index.js';
+	import { loadBabylonRuntime, loadThreeRuntime } from '../_components/engine-loaders.js';
 
 	type EngineChoice = 'three' | 'pixi' | 'babylon';
 
@@ -39,6 +41,37 @@
 	let stageRef = $state<StageController | null>(null);
 	let lastHitText = $state('Click any mesh or HUD card inside the native canvas');
 	let dragOrbitPos = $state<[number, number, number]>([1.85, 1.25, 0.3]);
+	let bloomEnabled = $state(true);
+	let activeClip = $state<'IdleSpin' | 'PulseHover'>('IdleSpin');
+	let rapierActive = $state(false);
+	let rapierLoading = $state(false);
+
+	async function toggleRapierSolver() {
+		if (!stageRef || rapierLoading) return;
+		if (rapierActive) {
+			stageRef.physics.setBackend(null);
+			rapierActive = false;
+			return;
+		}
+		rapierLoading = true;
+		try {
+			type RapierRuntime = NonNullable<Parameters<typeof createRapierBackend>[0]>['runtime'] & {
+				init?: () => Promise<void>;
+			};
+			const rapierMod = (await import('@dimforge/rapier3d-compat')) as unknown as {
+				default?: RapierRuntime;
+			} & RapierRuntime;
+			const rapierRuntime = rapierMod.default ?? rapierMod;
+			await rapierRuntime.init?.();
+			const backend = createRapierBackend({ runtime: rapierRuntime });
+			stageRef.physics.setBackend(backend);
+			rapierActive = true;
+		} catch (err) {
+			lastHitText = `Rapier WASM init fallback: ${err instanceof Error ? err.message : String(err)}`;
+		} finally {
+			rapierLoading = false;
+		}
+	}
 
 	const engineTabs: { value: EngineChoice; label: string; badge: string }[] = [
 		{ value: 'three', label: 'Three.js (Live Native)', badge: 'r187' },
@@ -113,9 +146,8 @@ pnpm dev`;
 
 		try {
 			if (choice === 'three') {
-				loadingDetail = 'Loading three (r187) + pixi.js HUD overlay runtime...';
-				const [threeMod, pixiMod] = await Promise.all([import('three'), import('pixi.js')]);
-				const runtime = threeMod as unknown as ThreeRuntimeNamespace;
+				loadingDetail = 'Loading three (r187) + GLTFLoader + UnrealBloomPass + pixi.js HUD...';
+				const [runtime, pixiMod] = await Promise.all([loadThreeRuntime(), import('pixi.js')]);
 				hudOverlayAdapter ??= createPixiAdapter({
 					runtime: pixiMod as unknown as PixiRuntimeNamespace,
 					clearBeforeRender: false
@@ -123,7 +155,7 @@ pnpm dev`;
 				liveAdapter = createThreeAdapter({ runtime });
 				loadingStatus = 'ready';
 				loadingDetail =
-					'Mounted THREE.WebGLRenderer + ShadowMap + Points + Pass-2 PIXI.Application HUD';
+					'Mounted THREE.WebGLRenderer + UnrealBloomPass + GLTFLoader + Pass-2 PIXI.Application HUD';
 			} else if (choice === 'pixi') {
 				loadingDetail = 'Loading pixi.js (v8.23) runtime bundle...';
 				const pixiMod = await import('pixi.js');
@@ -134,12 +166,9 @@ pnpm dev`;
 				loadingDetail =
 					'Mounted real PIXI.Application (WebGPU/WebGL2) + Graphics + Text + Bounds Raycast';
 			} else {
-				loadingDetail = 'Loading @babylonjs/core (v9.38) + pixi.js HUD overlay runtime...';
-				const [babylonMod, pixiMod] = await Promise.all([
-					import('@babylonjs/core'),
-					import('pixi.js')
-				]);
-				const runtime = babylonMod as unknown as BabylonRuntimeNamespace;
+				loadingDetail =
+					'Loading tree-shaken @babylonjs/core (v9.38) + DefaultRenderingPipeline + pixi.js HUD...';
+				const [runtime, pixiMod] = await Promise.all([loadBabylonRuntime(), import('pixi.js')]);
 				hudOverlayAdapter ??= createPixiAdapter({
 					runtime: pixiMod as unknown as PixiRuntimeNamespace,
 					clearBeforeRender: false
@@ -147,7 +176,7 @@ pnpm dev`;
 				liveAdapter = createBabylonAdapter({ runtime });
 				loadingStatus = 'ready';
 				loadingDetail =
-					'Mounted BABYLON.WebGPUEngine / Engine + Instanced Compute + Shadows + Pass-2 Pixi HUD';
+					'Mounted BABYLON.WebGPUEngine / Engine + Instanced Compute + Bloom + Pass-2 Pixi HUD';
 			}
 		} catch (err) {
 			loadingStatus = 'error';
@@ -291,7 +320,22 @@ pnpm dev`;
 							subtext="PIXI.Graphics + PIXI.Text"
 						/>
 					{:else}
+						<PostProcess bloom={bloomEnabled} bloomIntensity={0.62} bloomThreshold={0.55} />
 						<Compute mode="galaxy" particles={380} color="#22d3ee" />
+						{#if activeEngine === 'three'}
+							{#key activeClip}
+								<Asset
+									key="core-reactor"
+									name="Reactor GLB ({activeClip})"
+									url="/assets/models/core-reactor.glb"
+									kind="gltf"
+									position={[-2.05, 0.2, 0]}
+									scale={0.75}
+									autoplay={true}
+									animation={activeClip}
+								/>
+							{/key}
+						{/if}
 						<Text
 							text={activeEngine === 'three'
 								? 'Three.js Live Runtime'
@@ -422,6 +466,37 @@ pnpm dev`;
 			</Callout>
 			{#if stageRef && activeEngine !== 'pixi'}
 				<div class="flex flex-wrap gap-2">
+					<Button
+						size="sm"
+						variant={bloomEnabled ? 'soft' : 'outline'}
+						color="primary"
+						onclick={() => (bloomEnabled = !bloomEnabled)}
+					>
+						Bloom: {bloomEnabled ? 'ON' : 'OFF'}
+					</Button>
+					{#if activeEngine === 'three'}
+						<Button
+							size="sm"
+							variant="outline"
+							color="neutral"
+							onclick={() => (activeClip = activeClip === 'IdleSpin' ? 'PulseHover' : 'IdleSpin')}
+						>
+							GLB Clip: {activeClip}
+						</Button>
+					{/if}
+					<Button
+						size="sm"
+						variant={rapierActive ? 'solid' : 'outline'}
+						color={rapierActive ? 'warning' : 'neutral'}
+						disabled={rapierLoading}
+						onclick={() => void toggleRapierSolver()}
+					>
+						{rapierLoading
+							? 'Loading Rapier...'
+							: rapierActive
+								? 'Solver: Rapier WASM'
+								: 'Solver: Built-in'}
+					</Button>
 					<Button
 						size="sm"
 						variant={hybridHudEnabled ? 'soft' : 'outline'}

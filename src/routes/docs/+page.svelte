@@ -389,6 +389,18 @@ physics.setBackend(createRapierBackend({ gravity: [0, -9.81, 0], floorY: -1.25 }
 								<code>physics.setBackend(PhysicsBackend)</code>.
 							</p>
 						</Card>
+						<Card variant="outline" padding="sm">
+							<div class="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
+								Tree-Shaken Runtimes &amp; Bloom Parity
+							</div>
+							<p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+								Pass tree-shaken <code>@babylonjs/core/*</code> subpath exports to
+								<code>createBabylonAdapter(&#123; runtime &#125;)</code> and optional
+								<code>EffectComposer</code> / <code>RenderPass</code> / <code>UnrealBloomPass</code>
+								to <code>createThreeAdapter(&#123; runtime &#125;)</code> for cross-engine
+								<code>&lt;PostProcess bloom /&gt;</code> parity.
+							</p>
+						</Card>
 					</div>
 
 					<div class="mt-6">

@@ -2602,4 +2602,100 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 		expect(pipelineDispose).toHaveBeenCalledOnce();
 		bAdapter.destroyRoot(bRoot);
 	});
+
+	it('wires Three.js EffectComposer + UnrealBloomPass for <PostProcess bloom /> and disposes cleanly', async () => {
+		const composerRenderSpy = vi.fn();
+		const composerResizeSpy = vi.fn();
+		const composerDisposeSpy = vi.fn();
+		const bloomDisposeSpy = vi.fn();
+		const addedPasses: unknown[] = [];
+
+		const bloomAdapter = createThreeAdapter({
+			runtime: {
+				Scene: class {
+					add = vi.fn();
+					remove = vi.fn();
+					children: unknown[] = [];
+				},
+				WebGLRenderer: class {
+					setSize = vi.fn();
+					render = vi.fn();
+					dispose = vi.fn();
+				},
+				PerspectiveCamera: class {
+					position = { set: vi.fn() };
+					lookAt = vi.fn();
+				},
+				Vector2: class {
+					constructor(
+						public x: number,
+						public y: number
+					) {}
+				},
+				EffectComposer: class {
+					addPass(p: unknown) {
+						addedPasses.push(p);
+					}
+					setSize = composerResizeSpy;
+					render = composerRenderSpy;
+					dispose = composerDisposeSpy;
+				},
+				RenderPass: class {
+					constructor(
+						public scene: unknown,
+						public camera: unknown
+					) {}
+				},
+				UnrealBloomPass: class {
+					constructor(
+						public res: unknown,
+						public strength: number,
+						public radius: number,
+						public threshold: number
+					) {}
+					dispose = bloomDisposeSpy;
+				}
+			}
+		});
+
+		const root = await bloomAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		const camNode: SceneNodeDescriptor = {
+			id: 'cam-bloom',
+			type: 'camera',
+			name: 'Cam',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { cameraType: 'orbit', fov: 48 }
+		};
+		camNode.nativeHandle = bloomAdapter.createNode(root, camNode);
+
+		const ppNode: SceneNodeDescriptor = {
+			id: 'pp-bloom',
+			type: 'postprocess',
+			name: 'PostProcess',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { bloom: true, bloomIntensity: 0.85, bloomThreshold: 0.45 }
+		};
+		const ppHandle = bloomAdapter.createNode(root, ppNode) as { dispose?: () => void };
+
+		bloomAdapter.renderPass(root, [camNode, ppNode], 0.016, 0.5, {
+			clear: true,
+			passIndex: 0
+		});
+		expect(addedPasses.length).toBe(2);
+		expect(composerRenderSpy).toHaveBeenCalledOnce();
+
+		bloomAdapter.resize?.(root, 1024, 768, 1);
+		expect(composerResizeSpy).toHaveBeenCalledWith(1024, 768);
+
+		ppHandle.dispose?.();
+		expect(bloomDisposeSpy).toHaveBeenCalledOnce();
+		expect(composerDisposeSpy).toHaveBeenCalledOnce();
+		bloomAdapter.destroyRoot(root);
+	});
 });

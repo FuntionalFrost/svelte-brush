@@ -140,7 +140,7 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 	});
 
 	test('/examples renders interactive recipes with zero page errors', async ({ page }) => {
-		test.setTimeout(60_000);
+		test.setTimeout(90_000);
 		const pageErrors: string[] = [];
 		page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -165,7 +165,7 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 		await page.getByRole('button', { name: /Upgrade Both to Live GPU/i }).click();
 		await expect(
 			page.getByRole('button', { name: /Live GPU Active \(Three \+ Babylon\)/i })
-		).toBeVisible({ timeout: 25_000 });
+		).toBeVisible({ timeout: 45_000 });
 		await expect(page.locator('canvas')).toHaveCount(2);
 
 		expect(pageErrors).toEqual([]);

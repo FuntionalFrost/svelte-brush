@@ -63,6 +63,7 @@
 		type USSGPointerEvent,
 		type Vec3
 	} from '#lib';
+	import { loadBabylonRuntime, loadThreeRuntime } from './_components/engine-loaders.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -140,10 +141,10 @@
 		try {
 			if (!liveRuntimeAdapters[activeEngine]) {
 				if (activeEngine === 'three') {
-					const mod = await import('three');
+					const runtime = await loadThreeRuntime();
 					liveRuntimeAdapters = {
 						...liveRuntimeAdapters,
-						three: createThreeAdapter({ runtime: mod as unknown as ThreeRuntimeNamespace })
+						three: createThreeAdapter({ runtime })
 					};
 				} else if (activeEngine === 'pixi') {
 					const mod = await import('pixi.js');
@@ -152,10 +153,10 @@
 						pixi: createPixiAdapter({ runtime: mod as unknown as PixiRuntimeNamespace })
 					};
 				} else {
-					const mod = await import('@babylonjs/core');
+					const runtime = await loadBabylonRuntime();
 					liveRuntimeAdapters = {
 						...liveRuntimeAdapters,
-						babylon: createBabylonAdapter({ runtime: mod as unknown as BabylonRuntimeNamespace })
+						babylon: createBabylonAdapter({ runtime })
 					};
 				}
 			}

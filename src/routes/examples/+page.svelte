@@ -33,15 +33,14 @@
 		Stage,
 		Text,
 		threeAdapter,
-		type BabylonRuntimeNamespace,
 		type ComputeMode,
 		type CustomGeometryData,
 		type RenderAdapter,
 		type StageController,
-		type ThreeRuntimeNamespace,
 		type USSGPointerEvent,
 		type Vec3
 	} from '#lib';
+	import { loadBabylonRuntime, loadThreeRuntime } from '../_components/engine-loaders.js';
 
 	type RecipeId = 'configurator' | 'hybrid' | 'swarm' | 'parity';
 
@@ -81,16 +80,12 @@
 		if (parityReady || parityLoading) return;
 		parityLoading = true;
 		try {
-			const [threeMod, babylonMod] = await Promise.all([
-				import('three'),
-				import('@babylonjs/core')
+			const [threeRuntime, babylonRuntime] = await Promise.all([
+				loadThreeRuntime(),
+				loadBabylonRuntime()
 			]);
-			parityThreeAdapter = createThreeAdapter({
-				runtime: threeMod as unknown as ThreeRuntimeNamespace
-			});
-			parityBabylonAdapter = createBabylonAdapter({
-				runtime: babylonMod as unknown as BabylonRuntimeNamespace
-			});
+			parityThreeAdapter = createThreeAdapter({ runtime: threeRuntime });
+			parityBabylonAdapter = createBabylonAdapter({ runtime: babylonRuntime });
 			parityReady = true;
 		} finally {
 			parityLoading = false;

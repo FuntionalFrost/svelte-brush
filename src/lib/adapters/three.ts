@@ -154,6 +154,24 @@ export interface ThreeRuntimeNamespace {
 		clipAction?: (clip: { name?: string }) => { play?: () => void };
 		update?: (dt: number) => void;
 	};
+	EffectComposer?: new (renderer: unknown) => {
+		addPass?: (pass: unknown) => void;
+		setSize?: (width: number, height: number) => void;
+		render?: () => void;
+		dispose?: () => void;
+	};
+	RenderPass?: new (scene: unknown, camera: unknown) => object;
+	UnrealBloomPass?: new (
+		resolution: unknown,
+		strength: number,
+		radius: number,
+		threshold: number
+	) => {
+		strength?: number;
+		radius?: number;
+		threshold?: number;
+		dispose?: () => void;
+	};
 	[key: string]: unknown;
 }
 
@@ -200,6 +218,27 @@ function resolveThreeRuntime(explicit?: ThreeRuntimeNamespace): ThreeRuntimeName
 }
 
 const THREE_TEXTURE_CACHE = new WeakMap<AdapterRootHandle, Map<string, { dispose?: () => void }>>();
+
+interface ThreePostProcessState {
+	composer?: {
+		addPass?: (pass: unknown) => void;
+		setSize?: (width: number, height: number) => void;
+		render?: () => void;
+		dispose?: () => void;
+	};
+	bloomPass?: {
+		strength?: number;
+		radius?: number;
+		threshold?: number;
+		dispose?: () => void;
+	};
+	camera?: unknown;
+	bloom: boolean;
+	threshold: number;
+	intensity: number;
+}
+
+const THREE_POSTPROCESS_STATE = new WeakMap<AdapterRootHandle, ThreePostProcessState>();
 
 function getThreeTextureCache(root: AdapterRootHandle): Map<string, { dispose?: () => void }> {
 	let cache = THREE_TEXTURE_CACHE.get(root);
@@ -617,7 +656,23 @@ const scene = new THREE.Scene();`,
 
 				if (descriptor.type === 'postprocess') {
 					applyThreeToneMapping(rt, root.nativeEngine, 'aces', descriptor.props.exposure ?? 1);
-					return { postprocess: true, dispose: () => undefined };
+					const ppState: ThreePostProcessState = {
+						bloom: descriptor.props.bloom ?? true,
+						threshold: descriptor.props.bloomThreshold ?? 0.75,
+						intensity: descriptor.props.bloomIntensity ?? 0.45
+					};
+					THREE_POSTPROCESS_STATE.set(root, ppState);
+					return {
+						postprocess: true,
+						dispose: () => {
+							const current = THREE_POSTPROCESS_STATE.get(root);
+							if (current === ppState) {
+								current.bloomPass?.dispose?.();
+								current.composer?.dispose?.();
+								THREE_POSTPROCESS_STATE.delete(root);
+							}
+						}
+					};
 				}
 
 				if (
@@ -966,6 +1021,18 @@ const scene = new THREE.Scene();`,
 						node.props.exposure ?? 1
 					);
 				}
+				if (node.type === 'postprocess') {
+					const ppState = THREE_POSTPROCESS_STATE.get(root);
+					if (ppState) {
+						ppState.bloom = node.props.bloom ?? true;
+						ppState.threshold = node.props.bloomThreshold ?? 0.75;
+						ppState.intensity = node.props.bloomIntensity ?? 0.45;
+						if (ppState.bloomPass) {
+							ppState.bloomPass.strength = ppState.intensity;
+							ppState.bloomPass.threshold = ppState.threshold;
+						}
+					}
+				}
 				return;
 			}
 			if (node.nativeHandle) {
@@ -1012,12 +1079,19 @@ const scene = new THREE.Scene();`,
 				cache.clear();
 				THREE_TEXTURE_CACHE.delete(root);
 			}
+			const ppState = THREE_POSTPROCESS_STATE.get(root);
+			if (ppState) {
+				ppState.bloomPass?.dispose?.();
+				ppState.composer?.dispose?.();
+				THREE_POSTPROCESS_STATE.delete(root);
+			}
 		},
 
 		onResize(root, width, height) {
 			const renderer = root.nativeEngine as
 				{ setSize?: (w: number, h: number, s?: boolean) => void } | undefined;
 			renderer?.setSize?.(width, height, false);
+			THREE_POSTPROCESS_STATE.get(root)?.composer?.setSize?.(width, height);
 
 			const scene = root.nativeScene as ThreeSceneLike | undefined;
 			const aspect = width / Math.max(1, height);
@@ -1136,7 +1210,45 @@ const scene = new THREE.Scene();`,
 				  }
 				| undefined;
 			if (renderer?.render && root.nativeScene && activeCamera) {
-				renderer.render(root.nativeScene, activeCamera);
+				const rt = resolveThreeRuntime(options.runtime);
+				const ppState = THREE_POSTPROCESS_STATE.get(root);
+				let renderedViaComposer = false;
+				if (
+					ppState?.bloom &&
+					rt?.EffectComposer &&
+					rt.RenderPass &&
+					rt.UnrealBloomPass &&
+					rt.Vector2
+				) {
+					try {
+						if (!ppState.composer || ppState.camera !== activeCamera) {
+							ppState.bloomPass?.dispose?.();
+							ppState.composer?.dispose?.();
+							const w = root.canvas.clientWidth || root.canvas.width || 720;
+							const h = root.canvas.clientHeight || root.canvas.height || 480;
+							const composer = new rt.EffectComposer(renderer);
+							const renderPass = new rt.RenderPass(root.nativeScene, activeCamera);
+							const bloomPass = new rt.UnrealBloomPass(
+								new rt.Vector2(w, h),
+								ppState.intensity,
+								0.4,
+								ppState.threshold
+							);
+							composer.addPass?.(renderPass);
+							composer.addPass?.(bloomPass);
+							ppState.composer = composer;
+							ppState.bloomPass = bloomPass;
+							ppState.camera = activeCamera;
+						}
+						ppState.composer.render?.();
+						renderedViaComposer = true;
+					} catch {
+						// Fall back to direct renderer.render if EffectComposer fails in mock/headless
+					}
+				}
+				if (!renderedViaComposer) {
+					renderer.render(root.nativeScene, activeCamera);
+				}
 			}
 			return {
 				drawCalls: renderer?.info?.render?.calls ?? Math.max(1, nodes.length),

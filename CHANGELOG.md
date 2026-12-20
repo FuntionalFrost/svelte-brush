@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0
+
+### Features
+
+- **Real Animated `.glb` & Live Rapier WASM Demo:** Upgraded `static/assets/models/core-reactor.glb` to a spec-compliant glTF 2.0 binary with PBR materials and dual keyframe clips (`IdleSpin`, `PulseHover`), and added live GLB clip switching, `<PostProcess bloom />` toggle, and **Built-in vs. Rapier WASM** solver switching on `/demos`.
+- **Three.js `<PostProcess>` Bloom Parity:** Added optional `EffectComposer`, `RenderPass`, and `UnrealBloomPass` wiring to `createThreeAdapter` with reactive `bloom`, `bloomThreshold`, and `bloomIntensity` updates, resize handling, and disposal.
+- **Tree-Shaken Babylon & Three Loaders:** Added `loadBabylonRuntime()` (subpath `@babylonjs/core/*` imports) and `loadThreeRuntime()` (`three` + `GLTFLoader` + `EffectComposer`/`UnrealBloomPass`) for the showcase routes, cutting lazy Babylon chunk size significantly.
+
+## 0.6.0
+
+### Features
+
+- **Procedural IBL, Babylon Bloom & `customGeometry`:** Added procedural equirectangular/PMREM IBL presets in `<Environment>`, `DefaultRenderingPipeline` bloom in Babylon `<PostProcess>`, and `<Mesh customGeometry={...} />` vertex/index buffer support across Three.js, Babylon.js, and the software fallback renderer.
+- **Mobile Optimization & E2E Coverage:** Eliminated `390×844` horizontal overflow across `/`, `/examples`, `/demos`, and `/docs`, guarded `<Html>`/`<Inspector>` gizmos within canvas bounds, indexed `/examples` & `/docs` in `⌘K`, and added unit + mobile E2E tests.
+
 ## 0.5.0
 
 ### Features
