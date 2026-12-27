@@ -48,10 +48,18 @@
 		{
 			id: 'examples',
 			label: 'Interactive Scene Recipes (/examples)',
-			description: 'Product Configurator, Hybrid 3D+HUD, Compute Swarm & Dual-Engine Parity',
+			description: 'Product Configurator, Hybrid 3D+HUD, Compute Swarm, Dual Parity & 3D Data Viz',
 			icon: 'sparkles',
 			group: 'Interactive',
 			onSelect: () => void goto(resolve('/examples'))
+		},
+		{
+			id: 'playground',
+			label: 'Live Scene Playground (/playground)',
+			description: 'Interactive presets, Scene JSON round-trip & Svelte 5 snippet generator',
+			icon: 'code',
+			group: 'Interactive',
+			onSelect: () => void goto(resolve('/playground'))
 		},
 		{
 			id: 'native-demos',

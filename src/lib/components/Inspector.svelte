@@ -21,6 +21,9 @@
 
 	const stage = useStage();
 	let copiedJson = $state(false);
+	let importOpen = $state(false);
+	let importJsonText = $state('');
+	let importStatus = $state('');
 	let gizmoScreen = $state<{
 		origin: { x: number; y: number };
 		axes: Array<{ axis: 0 | 1 | 2; label: string; color: string; x: number; y: number }>;
@@ -105,11 +108,20 @@
 
 	function copySceneJson() {
 		const json = stage.exportSceneJson();
+		importJsonText = json;
 		void navigator.clipboard?.writeText(json).catch(() => undefined);
 		copiedJson = true;
 		setTimeout(() => {
 			copiedJson = false;
 		}, 1600);
+	}
+
+	function applyImportedJson() {
+		const res = stage.importSceneJson(importJsonText);
+		importStatus =
+			res.errors.length > 0
+				? `Updated ${res.updated} (${res.errors[0]})`
+				: `Updated ${res.updated} nodes`;
 	}
 
 	let nodeList = $derived(Array.from(stage.nodes.values()));
@@ -242,11 +254,11 @@
 
 			<div class="max-h-24 space-y-1 overflow-y-auto pr-1">
 				{#each nodeList as node (node.id)}
-					{@const active = stage.selectedNodeId === node.id}
 					<button
 						type="button"
 						onclick={() => (stage.selectedNodeId = node.id)}
-						class="flex w-full items-center justify-between rounded-md px-2 py-1 text-left transition-colors {active
+						class="flex w-full items-center justify-between rounded-md px-2 py-1 text-left transition-colors {stage.selectedNodeId ===
+						node.id
 							? 'bg-orange-500/20 text-white ring-1 ring-orange-500/50'
 							: 'text-neutral-300 hover:bg-white/5'}"
 					>
@@ -513,7 +525,7 @@
 					Impulse RigidBodies ({stage.physics.collisionCount} hits)
 				</button>
 			{/if}
-			<div class="grid grid-cols-2 gap-1.5">
+			<div class="grid grid-cols-3 gap-1.5">
 				<button
 					type="button"
 					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/12"
@@ -526,9 +538,41 @@
 					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/12"
 					onclick={copySceneJson}
 				>
-					{copiedJson ? 'Copied JSON' : 'Scene JSON'}
+					{copiedJson ? 'Copied' : 'Export JSON'}
+				</button>
+				<button
+					type="button"
+					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/12"
+					onclick={() => {
+						if (!importOpen && !importJsonText) {
+							importJsonText = stage.exportSceneJson();
+						}
+						importOpen = !importOpen;
+					}}
+				>
+					Import JSON
 				</button>
 			</div>
+			{#if importOpen}
+				<div class="space-y-1.5 rounded-lg border border-white/10 bg-black/35 p-2">
+					<textarea
+						bind:value={importJsonText}
+						rows={4}
+						aria-label="Paste Scene JSON"
+						class="w-full rounded border border-white/10 bg-neutral-950/90 p-1.5 font-mono text-[10px] text-neutral-200 focus:border-sky-400 focus:outline-none"
+					></textarea>
+					<div class="flex items-center justify-between gap-2">
+						<span class="truncate text-[10px] text-neutral-400">{importStatus}</span>
+						<button
+							type="button"
+							class="rounded bg-sky-500/25 px-2 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/35"
+							onclick={applyImportedJson}
+						>
+							Apply JSON
+						</button>
+					</div>
+				</div>
+			{/if}
 			<button
 				type="button"
 				class="flex w-full items-center justify-center gap-1.5 rounded-lg bg-orange-500/18 px-2.5 py-1.5 text-xs font-medium text-orange-300 transition-colors hover:bg-orange-500/28"

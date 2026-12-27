@@ -43,6 +43,10 @@ export { default as PostProcess } from './components/PostProcess.svelte';
 export type { PostProcessProps } from './components/PostProcess.svelte';
 export { default as Line } from './components/Line.svelte';
 export type { LineProps } from './components/Line.svelte';
+export { default as Grid } from './components/Grid.svelte';
+export type { GridProps } from './components/Grid.svelte';
+export { default as Audio } from './components/Audio.svelte';
+export type { AudioProps } from './components/Audio.svelte';
 
 // SvelteKit-Native Asset Pipeline, SSR Serialization & Capability Detection
 export * from './kit/index.svelte.js';

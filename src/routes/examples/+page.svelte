@@ -16,6 +16,7 @@
 		createBabylonAdapter,
 		createThreeAdapter,
 		Environment,
+		Grid,
 		Group,
 		HOLOGRAM_SHADER,
 		Html,
@@ -35,14 +36,16 @@
 		threeAdapter,
 		type ComputeMode,
 		type CustomGeometryData,
+		type InstanceTransform,
 		type RenderAdapter,
 		type StageController,
 		type USSGPointerEvent,
 		type Vec3
 	} from '#lib';
 	import { loadBabylonRuntime, loadThreeRuntime } from '../_components/engine-loaders.js';
+	import { siteConfig } from '../../site.config.js';
 
-	type RecipeId = 'configurator' | 'hybrid' | 'swarm' | 'parity';
+	type RecipeId = 'configurator' | 'hybrid' | 'swarm' | 'parity' | 'viz';
 
 	let activeRecipe = $state<RecipeId>('configurator');
 	let showCode = $state(true);
@@ -70,6 +73,22 @@
 		{ value: 'wave', label: 'Harmonic Wave' }
 	];
 
+	// Recipe 5: 3D GPU Data Viz state
+	let vizStage = $state<StageController | null>(null);
+	const vizBarInstances: InstanceTransform[] = Array.from({ length: 18 }, (_, i) => {
+		const row = Math.floor(i / 6);
+		const col = i % 6;
+		const val = 0.45 + 0.85 * Math.abs(Math.sin(col * 0.7 + row * 1.1));
+		return {
+			position: [(col - 2.5) * 0.85, -1.1 + val * 0.5, (row - 1) * 1.05],
+			scale: [0.32, val, 0.32],
+			color: val > 1.05 ? '#38bdf8' : val > 0.75 ? '#818cf8' : '#22d3ee'
+		};
+	});
+	const vizTrendLine: Vec3[] = Array.from({ length: 6 }, (_, col) => {
+		const val = 0.45 + 0.85 * Math.abs(Math.sin(col * 0.7 + 1.1));
+		return [(col - 2.5) * 0.85, -0.8 + val, 0];
+	});
 	// Recipe 4: Live Dual-Engine Parity state (dynamically loaded)
 	let parityLoading = $state(false);
 	let parityReady = $state(false);
@@ -177,6 +196,22 @@
     <InstancedMesh count={16} position={[0, -0.85, 0]} color="#38bdf8" />
   </Stage>
 {/each}`
+		},
+		viz: {
+			title: '3D GPU Data Viz + <Grid> + focusNode()',
+			filename: 'GpuDataViz3D.svelte',
+			subtitle:
+				'Pairs <Grid /> with <InstancedMesh> 3D telemetry bars, a <Line> trend curve, and <Html> tooltips calling stage.focusNode().',
+			code: `<Stage bind:stage adapter={threeAdapter} quality="high">
+  <Grid size={10} divisions={10} position={[0, -1.15, 0]} />
+  <InstancedMesh name="TelemetryBars" geometry="box" instances={vizBarInstances} />
+  <Line name="TrendCurve" points={vizTrendLine} color="#facc15" />
+  <Mesh name="PeakNode" geometry="sphere" position={[0.42, 0.55, 0]} scale={0.22} color="#facc15">
+    <Html position={[0, 0.45, 0]} center>
+      <button onclick={() => stage?.focusNode('PeakNode')}>Focus Peak</button>
+    </Html>
+  </Mesh>
+</Stage>`
 		}
 	};
 </script>
@@ -187,13 +222,14 @@
 			<div class="max-w-3xl space-y-3">
 				<div class="flex flex-wrap items-center gap-2">
 					<Badge variant="soft" color="primary">Interactive Recipes</Badge>
-					<Badge variant="outline" color="neutral">v0.5.0 Showcase</Badge>
+					<Badge variant="outline" color="neutral">v{siteConfig.version} Showcase</Badge>
 				</div>
 				<h1 class="text-3xl font-extrabold tracking-tight sm:text-4xl">Real-World Scene Recipes</h1>
 				<p class="text-sm text-neutral-600 sm:text-base dark:text-neutral-300">
-					Four focused patterns demonstrating what makes <code>svelte-brush</code> distinct:
+					Five focused patterns demonstrating what makes <code>svelte-brush</code> distinct:
 					cross-engine Svelte 5 parity, <code>&lt;Html&gt;</code> DOM hotspots, Pass-2 PixiJS HUD
-					composition, and GPU-linked <code>&lt;InstancedMesh&gt;</code> swarms.
+					composition, GPU-linked <code>&lt;InstancedMesh&gt;</code> swarms, and
+					<code>&lt;Grid /&gt;</code> 3D GPU Data Viz.
 				</p>
 			</div>
 
@@ -206,7 +242,7 @@
 		<!-- Recipe Selector Tabs -->
 		<div class="mb-5 flex flex-wrap items-center justify-between gap-3">
 			<div class="flex flex-wrap gap-2" role="tablist" aria-label="Example Recipes">
-				{#each ['configurator', 'hybrid', 'swarm', 'parity'] as const as id (id)}
+				{#each ['configurator', 'hybrid', 'swarm', 'parity', 'viz'] as const as id (id)}
 					<Button
 						size="sm"
 						variant={activeRecipe === id ? 'solid' : 'outline'}
@@ -219,7 +255,9 @@
 								? '2. Hybrid 3D + Pixi HUD'
 								: id === 'swarm'
 									? '3. Instanced Swarm'
-									: '4. Dual-Engine Parity'}
+									: id === 'parity'
+										? '4. Dual-Engine Parity'
+										: '5. 3D GPU Data Viz'}
 					</Button>
 				{/each}
 			</div>
@@ -428,6 +466,46 @@
 				/>
 				<Line name="Orbit Guide" points={orbitGuidePoints} color="#818cf8" dashed closed />
 				<Text text="Compute → InstancedMesh" subtext="48 Batched Nodes" position={[0, 2.0, 0]} />
+				<Inspector bind:open={inspectorOpen} />
+			</Stage>
+		{:else if activeRecipe === 'viz'}
+			<Stage
+				bind:stage={vizStage}
+				adapter={threeAdapter}
+				backend="auto"
+				quality="high"
+				height={500}
+				background="#070c18"
+			>
+				<Camera type="orbit" fov={48} position={[0, 2.3, 6.2]} />
+				<Environment preset="studio" />
+				<Light type="directional" position={[4, 6, 4]} intensity={1.3} />
+				<Grid size={10} divisions={10} position={[0, -1.15, 0]} />
+				<InstancedMesh name="TelemetryBars" geometry="box" instances={vizBarInstances} />
+				<Line name="TrendCurve" points={vizTrendLine} color="#facc15" lineWidth={2.5} />
+				<Mesh
+					name="PeakNode"
+					geometry="sphere"
+					position={[0.42, 0.55, 0]}
+					scale={0.22}
+					color="#facc15"
+					autoRotate={false}
+				>
+					<Html position={[0, 0.45, 0]} center>
+						<button
+							type="button"
+							onclick={() => vizStage?.focusNode('PeakNode')}
+							class="rounded-full border border-amber-400/50 bg-neutral-950/90 px-2.5 py-1 text-[11px] font-semibold text-amber-300 shadow-lg hover:bg-amber-950"
+						>
+							Peak Node · Focus
+						</button>
+					</Html>
+				</Mesh>
+				<Text
+					text="3D GPU Telemetry Grid"
+					subtext="18 Instanced Bars + Trend Curve"
+					position={[0, 2.0, 0]}
+				/>
 				<Inspector bind:open={inspectorOpen} />
 			</Stage>
 		{:else}

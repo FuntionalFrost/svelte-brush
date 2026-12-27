@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0
+
+### Features
+
+- **Zero-Boilerplate Package Loaders (`loadThreeRuntime`, `loadBabylonRuntime`):** Exported tree-shaken `loadBabylonRuntime()` from `svelte-brush` / `svelte-brush/babylon` and `loadThreeRuntime({ gltf, bloom })` from `svelte-brush` / `svelte-brush/three`.
+- **Ergonomic Core Helpers (`focusNode`, `importSceneJson`, `useSpring3D`, `createSpring3D`):** Added `stage.focusNode(idOrName)` + `useCamera().focusNode`, `stage.importSceneJson(json)` round-trip + Inspector **Import JSON**, and `useSpring3D` / `createSpring3D`.
+- **New Primitives (`<Grid>`, `<Audio>`):** Added cross-engine 3D reference `<Grid />` (Three `GridHelper`, Babylon `CreateLineSystem`, Software 3D) and spatial Web Audio `<Audio />`.
+- **Stage Production Polish & A11y:** Added `quality="low" | "medium" | "high"` DPR scaling, `respectReducedMotion` (`prefers-reduced-motion: reduce`), dynamic `grab`/`grabbing`/`pointer` cursors, and keyboard orbit/zoom/reset (`Arrow*`, `+`/`-`, `R`).
+- **Showcase & Docs:** Added `/playground` interactive sandbox, `/examples` Recipe 5 (`3D GPU Data Viz + <Grid>`), and synced `README.md`.
+
 ## 0.7.0
 
 ### Features

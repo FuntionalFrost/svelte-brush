@@ -168,6 +168,31 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 		).toBeVisible({ timeout: 45_000 });
 		await expect(page.locator('canvas')).toHaveCount(2);
 
+		await page.getByRole('button', { name: /5\. 3D GPU Data Viz/i }).click();
+		await expect(page.getByText(/3D GPU Data Viz \+ <Grid> \+ focusNode\(\)/i)).toBeVisible();
+		await expect(page.getByRole('button', { name: /Peak Node · Focus/i })).toBeVisible();
+
+		expect(pageErrors).toEqual([]);
+	});
+
+	test('/playground supports preset switching and Scene JSON round-trip', async ({ page }) => {
+		const pageErrors: string[] = [];
+		page.on('pageerror', (err) => pageErrors.push(err.message));
+
+		await page.goto('/playground');
+		await expect(page.getByRole('heading', { level: 1 })).toContainText('USSG Live Playground');
+		await expect(page.locator('canvas').first()).toBeVisible();
+
+		await page.getByRole('button', { name: /^Physics Lab$/i }).click();
+		await page.getByRole('button', { name: /^3D Data Viz$/i }).click();
+		await page
+			.getByRole('button', { name: /Export JSON/i })
+			.last()
+			.click();
+		await expect(page.getByLabel('Playground Scene JSON')).not.toHaveValue('');
+		await page.getByRole('button', { name: /Apply JSON/i }).click();
+		await expect(page.getByText(/Applied \d+ nodes cleanly/i)).toBeVisible();
+
 		expect(pageErrors).toEqual([]);
 	});
 
@@ -179,7 +204,7 @@ test.describe('svelte-brush Studio, Docs & Native Demos', () => {
 
 		await page.setViewportSize({ width: 390, height: 844 });
 
-		for (const route of ['/', '/examples', '/demos', '/docs']) {
+		for (const route of ['/', '/examples', '/playground', '/demos', '/docs']) {
 			await page.goto(route);
 			await page.waitForTimeout(250);
 			const hasOverflow = await page.evaluate(

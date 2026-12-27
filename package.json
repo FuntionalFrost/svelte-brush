@@ -1,6 +1,6 @@
 {
 	"name": "svelte-brush",
-	"version": "0.7.0",
+	"version": "0.8.0",
 	"description": "Universal Svelte Scene Graph (USSG) — unified, WebGPU-first, renderer-agnostic declarative 2D + 3D graphics library for Svelte 5 & SvelteKit 3 across Babylon.js 9.0+, PixiJS v8.23+, and Three.js.",
 	"homepage": "https://svelte-brush.pages.dev",
 	"license": "MIT",
@@ -23,14 +23,14 @@
 		"ussg"
 	],
 	"type": "module",
-	"packageManager": "pnpm@12.6.0",
+	"packageManager": "pnpm@12.31.0",
 	"publishConfig": {
 		"access": "public"
 	},
-	"main": "./dist/index.js",
-	"module": "./dist/index.js",
-	"types": "./dist/index.d.ts",
-	"svelte": "./dist/index.js",
+	"main": "./dist/src/index.js",
+	"module": "./dist/src/index.js",
+	"types": "./dist/types/index.d.ts",
+	"svelte": "./dist/src/index.js",
 	"files": [
 		"dist",
 		"!dist/**/*.test.*",
@@ -42,39 +42,39 @@
 	],
 	"exports": {
 		".": {
-			"types": "./dist/index.d.ts",
-			"svelte": "./dist/index.js",
-			"default": "./dist/index.js"
+			"types": "./dist/types/index.d.ts",
+			"svelte": "./dist/src/index.js",
+			"default": "./dist/src/index.js"
 		},
 		"./core": {
-			"types": "./dist/core/index.d.ts",
-			"svelte": "./dist/core/index.js",
-			"default": "./dist/core/index.js"
+			"types": "./dist/types/core/index.d.ts",
+			"svelte": "./dist/src/core/index.js",
+			"default": "./dist/src/core/index.js"
 		},
 		"./babylon": {
-			"types": "./dist/adapters/babylon.d.ts",
-			"svelte": "./dist/adapters/babylon.js",
-			"default": "./dist/adapters/babylon.js"
+			"types": "./dist/types/adapters/babylon.d.ts",
+			"svelte": "./dist/src/adapters/babylon.js",
+			"default": "./dist/src/adapters/babylon.js"
 		},
 		"./pixi": {
-			"types": "./dist/adapters/pixi.d.ts",
-			"svelte": "./dist/adapters/pixi.js",
-			"default": "./dist/adapters/pixi.js"
+			"types": "./dist/types/adapters/pixi.d.ts",
+			"svelte": "./dist/src/adapters/pixi.js",
+			"default": "./dist/src/adapters/pixi.js"
 		},
 		"./three": {
-			"types": "./dist/adapters/three.d.ts",
-			"svelte": "./dist/adapters/three.js",
-			"default": "./dist/adapters/three.js"
+			"types": "./dist/types/adapters/three.d.ts",
+			"svelte": "./dist/src/adapters/three.js",
+			"default": "./dist/src/adapters/three.js"
 		},
 		"./kit": {
-			"types": "./dist/kit/index.svelte.d.ts",
-			"svelte": "./dist/kit/index.svelte.js",
-			"default": "./dist/kit/index.svelte.js"
+			"types": "./dist/types/kit/index.svelte.d.ts",
+			"svelte": "./dist/src/kit/index.svelte.js",
+			"default": "./dist/src/kit/index.svelte.js"
 		},
 		"./rapier": {
-			"types": "./dist/rapier/index.d.ts",
-			"svelte": "./dist/rapier/index.js",
-			"default": "./dist/rapier/index.js"
+			"types": "./dist/types/rapier/index.d.ts",
+			"svelte": "./dist/src/rapier/index.js",
+			"default": "./dist/src/rapier/index.js"
 		}
 	},
 	"imports": {
@@ -122,28 +122,28 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
-		"@playwright/test": "^1.65.1",
+		"@playwright/test": "^1.66.1",
 		"@sveltejs/adapter-static": "^4.0.0",
-		"@sveltejs/kit": "^3.0.0",
-		"@sveltejs/package": "^3.0.3",
-		"@sveltejs/vite-plugin-svelte": "^7.2.0",
+		"@sveltejs/kit": "^3.7.0",
+		"@sveltejs/package": "^4.0.1",
+		"@sveltejs/vite-plugin-svelte": "^7.4.0",
 		"@tailwindcss/typography": "^0.5.20",
 		"@tailwindcss/vite": "^4.3.0",
-		"@types/node": "^24",
-		"eslint": "^10.4.1",
-		"eslint-config-prettier": "^10.1.8",
+		"@types/node": "^26.6.12",
+		"eslint": "^10.17.0",
+		"eslint-config-prettier": "^10.2.0",
 		"eslint-plugin-svelte": "^3.19.0",
-		"globals": "^17.6.0",
+		"globals": "^17.15.1",
 		"prettier": "^3.8.3",
-		"prettier-plugin-svelte": "^4.1.0",
+		"prettier-plugin-svelte": "^4.2.0",
 		"prettier-plugin-tailwindcss": "^0.8.0",
-		"svelte": "^5.57.2",
-		"svelte-check": "^4.6.0",
+		"svelte": "^5.63.0",
+		"svelte-check": "^4.8.2",
 		"tailwindcss": "^4.3.0",
 		"typescript": "^6.0.3",
-		"typescript-eslint": "^8.60.1",
-		"vite": "^8.3.0",
+		"typescript-eslint": "^8.77.0",
+		"vite": "^8.4.6",
 		"vitest": "^5.1.0",
-		"yaxa-svelte": "^2.16.0"
+		"yaxa-svelte": "^2.18.0"
 	}
 }

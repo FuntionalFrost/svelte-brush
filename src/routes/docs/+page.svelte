@@ -65,7 +65,7 @@ export const load: PageLoad = async ({ fetch }) => {
 		},
 		{
 			pkg: 'svelte-brush/babylon',
-			desc: 'createBabylonAdapter(), injectBabylonScene(), <Babylon.*> dynamic proxy namespace.'
+			desc: 'createBabylonAdapter(), loadBabylonRuntime() (tree-shaken), injectBabylonScene(), <Babylon.*> dynamic proxy namespace.'
 		},
 		{
 			pkg: 'svelte-brush/pixi',
@@ -73,7 +73,7 @@ export const load: PageLoad = async ({ fetch }) => {
 		},
 		{
 			pkg: 'svelte-brush/three',
-			desc: 'createThreeAdapter(), createThreeTslBinding(), migrateThrelteCode(), <Three.*> proxy namespace.'
+			desc: 'createThreeAdapter(), loadThreeRuntime({ gltf, bloom }), createThreeTslBinding(), migrateThrelteCode(), <Three.*> proxy namespace.'
 		},
 		{
 			pkg: 'svelte-brush/kit',
@@ -89,9 +89,9 @@ export const load: PageLoad = async ({ fetch }) => {
 		{
 			name: '<Stage>',
 			props:
-				'adapter, backend, forceFallback, sharedDevice, interactiveOrbit, physics, onready, onnodeclick',
+				'adapter, backend, quality, respectReducedMotion, forceFallback, sharedDevice, interactiveOrbit, physics, onready, onnodeclick',
 			notes:
-				'Manages async WebGPU/WebGL2 init, ResizeObserver, offscreen auto-pause, PhysicsWorld stepping, single-pointer orbit, Shift/right-drag pan, and multi-touch pinch-zoom + two-finger pan.'
+				'Manages async WebGPU/WebGL2 init, DPR quality capping, prefers-reduced-motion, ResizeObserver, offscreen auto-pause, PhysicsWorld stepping, pointer/touch orbit & pan, and keyboard orbit/zoom/reset (Arrow*, +/-, R).'
 		},
 		{
 			name: '<Mesh>, <InstancedMesh>, <Group> & <Light>',
@@ -131,14 +131,20 @@ export const load: PageLoad = async ({ fetch }) => {
 			name: '<Html>, <Environment>, <PostProcess> & <Line>',
 			props: 'position, center, distanceFactor, preset, bloom, vignette, points, dashed',
 			notes:
-				'Anchors Svelte DOM snippets to 3D nodes (<Html>), configures procedural IBL & ACES tone mapping (<Environment>), thin <PostProcess>, and cross-engine 3D polylines (<Line>).'
+				'Anchors Svelte DOM snippets to 3D nodes (<Html>), configures procedural IBL & ACES tone mapping (<Environment>), Babylon DefaultRenderingPipeline / Three UnrealBloomPass (<PostProcess>), and 3D polylines (<Line>).'
+		},
+		{
+			name: '<Grid> & <Audio>',
+			props: 'size, divisions, color, accentColor, url, spatial, loop, autoplay, playing, volume',
+			notes:
+				'Renders cross-engine XZ reference grids (<Grid>) via Three GridHelper, Babylon CreateLineSystem, and Canvas2D projection, plus HRTF spatial Web Audio (<Audio>) synced to the active camera.'
 		},
 		{
 			name: '<Compute> & <Inspector>',
 			props:
 				'mode ("galaxy" | "boids" | "vortex" | "wave"), particles, workgroups, wgsl, gizmos, bind:open',
 			notes:
-				'Executes WebGPUComputeRunner WGSL passes with async staging readback (getComputePositions) and live GPUDevice extraction alongside <Inspector> gizmos, physics stepping, and Scene JSON export.'
+				'Executes WebGPUComputeRunner WGSL passes with async staging readback (getComputePositions) and live GPUDevice extraction alongside <Inspector> gizmos, physics stepping, and Scene JSON export/import.'
 		}
 	];
 
@@ -188,8 +194,8 @@ physics.setBackend(createRapierBackend({ gravity: [0, -9.81, 0], floorY: -1.25 }
 			desc: 'Runes-backed { position, rotation, scale } state synchronized cleanly with render loops.'
 		},
 		{
-			name: 'useSpring(target, opts)',
-			desc: 'Frame-accurate spring interpolation running at priority -100 inside FrameScheduler.'
+			name: 'useSpring(target, opts) & useSpring3D(target, opts)',
+			desc: 'Frame-accurate scalar and Vec3 spring interpolation running at priority -100 inside FrameScheduler (plus standalone createSpring3D).'
 		},
 		{
 			name: 'usePhysics()',
@@ -201,7 +207,11 @@ physics.setBackend(createRapierBackend({ gravity: [0, -9.81, 0], floorY: -1.25 }
 		},
 		{
 			name: 'useCamera()',
-			desc: 'Returns { orbit, flyTo, setTarget, setDistance, reset } for smooth eased camera transitions inside <Stage>.'
+			desc: 'Returns { orbit, flyTo, focusNode, setTarget, setDistance, reset } for smooth eased camera framing inside <Stage>.'
+		},
+		{
+			name: 'exportSceneJson() / importSceneJson()',
+			desc: 'Round-trip serializable node transforms and material properties on StageController and <Inspector>.'
 		},
 		{
 			name: 'panOrbitTarget / dragOrbitPoint',
@@ -230,6 +240,7 @@ physics.setBackend(createRapierBackend({ gravity: [0, -9.81, 0], floorY: -1.25 }
 
 			<div class="flex flex-wrap gap-2">
 				<Button variant="soft" color="primary" href="/examples">Examples &amp; Recipes</Button>
+				<Button variant="outline" color="neutral" href="/playground">Live Playground</Button>
 				<Button variant="outline" color="neutral" href="/demos">Live Native Demos</Button>
 				<Button variant="outline" color="neutral" href="/">Back to Live Studio</Button>
 			</div>

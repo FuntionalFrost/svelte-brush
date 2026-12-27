@@ -33,6 +33,8 @@ const RESOURCE_PROFILE: Record<SceneNodeKind, GpuResourceKind[]> = {
 	environment: ['texture', 'shaderPipeline', 'sceneNode'],
 	postprocess: ['shaderPipeline', 'sceneNode'],
 	line: ['geometry', 'material', 'sceneNode'],
+	grid: ['geometry', 'sceneNode'],
+	audio: ['sceneNode'],
 	light: ['sceneNode'],
 	camera: ['sceneNode'],
 	group: ['sceneNode'],

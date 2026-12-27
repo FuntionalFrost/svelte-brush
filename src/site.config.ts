@@ -6,7 +6,7 @@ export const siteConfig = defineSiteConfig({
 	description:
 		'WebGPU-first, renderer-agnostic declarative 2D + 3D graphics engine for Svelte 5 & SvelteKit 3 across Babylon.js 9.0+, PixiJS v8.23+, and Three.js.',
 	url: 'https://svelte-brush.pages.dev',
-	version: '0.7.0',
+	version: '0.8.0',
 	defaultLocale: 'en',
 	project: {
 		license: 'MIT',
@@ -44,6 +44,7 @@ export const siteConfig = defineSiteConfig({
 	nav: [
 		{ label: 'Live Studio', href: '/#studio' },
 		{ label: 'Examples', href: '/examples' },
+		{ label: 'Playground', href: '/playground' },
 		{ label: 'Native Demos', href: '/demos' },
 		{ label: 'Architecture', href: '/#architecture' },
 		{ label: 'WebGPU', href: '/#webgpu' },
@@ -60,6 +61,7 @@ export const siteConfig = defineSiteConfig({
 export const sitemapRoutes = [
 	{ loc: '/', priority: 1.0, changefreq: 'weekly' as const },
 	{ loc: '/examples', priority: 0.9, changefreq: 'weekly' as const },
+	{ loc: '/playground', priority: 0.9, changefreq: 'weekly' as const },
 	{ loc: '/demos', priority: 0.9, changefreq: 'weekly' as const },
 	{ loc: '/docs', priority: 0.9, changefreq: 'weekly' as const }
 ];

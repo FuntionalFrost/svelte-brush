@@ -603,21 +603,21 @@ ${closeScriptTag}
 				<div class="flex flex-wrap items-center gap-4">
 					<div class="flex items-center gap-2">
 						<Switch bind:checked={physicsEnabled} aria-label="Toggle RigidBody Physics" />
-						<span class="text-xs font-medium text-neutral-700 dark:text-neutral-200"
-							>RigidBody Physics</span
-						>
+						<span class="text-xs font-medium text-neutral-700 dark:text-neutral-200">
+							RigidBody Physics
+						</span>
 					</div>
 					<div class="flex items-center gap-2">
 						<Switch bind:checked={fluidEnabled} aria-label="Toggle Buoyancy Wave Tank" />
-						<span class="text-xs font-medium text-neutral-700 dark:text-neutral-200"
-							>Buoyancy Wave Tank</span
-						>
+						<span class="text-xs font-medium text-neutral-700 dark:text-neutral-200">
+							Buoyancy Wave Tank
+						</span>
 					</div>
 					<div class="flex items-center gap-2">
 						<Switch bind:checked={tetherEnabled} aria-label="Toggle Elastic 3D Tether" />
-						<span class="text-xs font-medium text-neutral-700 dark:text-neutral-200"
-							>Elastic 3D Tether</span
-						>
+						<span class="text-xs font-medium text-neutral-700 dark:text-neutral-200">
+							Elastic 3D Tether
+						</span>
 					</div>
 				</div>
 
@@ -625,9 +625,9 @@ ${closeScriptTag}
 					<div class="flex items-center gap-2">
 						<span class="text-xs whitespace-nowrap text-neutral-500 dark:text-neutral-400">
 							Elasticity
-							<span class="font-mono text-neutral-800 dark:text-neutral-200"
-								>{restitution.toFixed(2)}</span
-							>
+							<span class="font-mono text-neutral-800 dark:text-neutral-200">
+								{restitution.toFixed(2)}
+							</span>
 						</span>
 						<div class="w-20">
 							<Slider
@@ -643,9 +643,9 @@ ${closeScriptTag}
 					<div class="flex items-center gap-2">
 						<span class="text-xs whitespace-nowrap text-neutral-500 dark:text-neutral-400">
 							Buoyancy
-							<span class="font-mono text-neutral-800 dark:text-neutral-200"
-								>{buoyancyScale.toFixed(2)}</span
-							>
+							<span class="font-mono text-neutral-800 dark:text-neutral-200">
+								{buoyancyScale.toFixed(2)}
+							</span>
 						</span>
 						<div class="w-20">
 							<Slider
@@ -661,9 +661,9 @@ ${closeScriptTag}
 					<div class="flex items-center gap-2">
 						<span class="text-xs whitespace-nowrap text-neutral-500 dark:text-neutral-400">
 							Fluid Level
-							<span class="font-mono text-neutral-800 dark:text-neutral-200"
-								>{fluidLevel.toFixed(2)}</span
-							>
+							<span class="font-mono text-neutral-800 dark:text-neutral-200">
+								{fluidLevel.toFixed(2)}
+							</span>
 						</span>
 						<div class="w-20">
 							<Slider
@@ -1134,9 +1134,9 @@ ${closeScriptTag}
 							Adapts output dynamically to the active Studio engine &amp; backend ({resolvedShaderOutput.targetFormat}).
 						</p>
 					</div>
-					<Badge size="xs" color="primary" variant="soft"
-						>{resolvedShaderOutput.language.toUpperCase()}</Badge
-					>
+					<Badge size="xs" color="primary" variant="soft">
+						{resolvedShaderOutput.language.toUpperCase()}
+					</Badge>
 				</div>
 				<div class="mb-3 max-w-full overflow-x-auto">
 					<Tabs items={shaderTabs} bind:value={activeShaderKey} variant="pill" />

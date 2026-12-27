@@ -844,6 +844,29 @@ const scene = new Scene(engine); // Auto-injected into <Babylon.*>`,
 					};
 				}
 
+				if (descriptor.type === 'grid' && rt.MeshBuilder?.CreateLineSystem && rt.Vector3) {
+					const size = descriptor.props.gridSize ?? 12;
+					const divs = Math.max(2, descriptor.props.gridDivisions ?? 12);
+					const half = size * 0.5;
+					const step = size / divs;
+					const lines: unknown[][] = [];
+					for (let i = 0; i <= divs; i++) {
+						const offset = -half + i * step;
+						lines.push([new rt.Vector3(-half, 0, offset), new rt.Vector3(half, 0, offset)]);
+						lines.push([new rt.Vector3(offset, 0, -half), new rt.Vector3(offset, 0, half)]);
+					}
+					const gridMesh = injectBabylonScene(
+						rt.MeshBuilder.CreateLineSystem,
+						[descriptor.name, { lines, updatable: false }],
+						root.nativeScene
+					) as Record<string, unknown>;
+					applyBabylonTransform(gridMesh, descriptor.props);
+					if (descriptor.props.color && rt.Color3?.FromHexString) {
+						gridMesh.color = rt.Color3.FromHexString(descriptor.props.color);
+					}
+					return gridMesh;
+				}
+
 				if (descriptor.type === 'line' && rt.MeshBuilder?.CreateLines && rt.Vector3) {
 					const pts = (descriptor.props.points ?? []).map((p) => new rt.Vector3!(p[0], p[1], p[2]));
 					const linesMesh = injectBabylonScene(
@@ -1466,3 +1489,97 @@ export const babylonAdapter = createBabylonAdapter();
  */
 export const Babylon: DynamicProxyNamespace<BabylonProxyClass> =
 	createProxyNamespace<BabylonProxyClass>('babylon');
+
+/**
+ * Dynamically imports tree-shaken `@babylonjs/core/*` subpath modules instead of the
+ * full barrel export, reducing bundle size while wiring all USSG runtime capabilities.
+ */
+export async function loadBabylonRuntime(): Promise<BabylonRuntimeNamespace> {
+	const [
+		{ Engine },
+		{ WebGPUEngine },
+		{ Scene },
+		{ ArcRotateCamera },
+		{ FreeCamera },
+		{ HemisphericLight },
+		{ DirectionalLight },
+		{ PointLight },
+		{ ShadowGenerator },
+		{ Vector3 },
+		{ Color3, Color4 },
+		{ StandardMaterial },
+		{ PBRMaterial },
+		{ ShaderMaterial },
+		{ Effect },
+		{ ShaderStore },
+		{ ShaderLanguage },
+		{ Texture },
+		{ CubeTexture },
+		{ DynamicTexture },
+		{ TransformNode },
+		{ Mesh },
+		{ VertexData },
+		{ MeshBuilder },
+		{ DefaultRenderingPipeline }
+	] = await Promise.all([
+		import('@babylonjs/core/Engines/engine.js'),
+		import('@babylonjs/core/Engines/webgpuEngine.js'),
+		import('@babylonjs/core/scene.js'),
+		import('@babylonjs/core/Cameras/arcRotateCamera.js'),
+		import('@babylonjs/core/Cameras/freeCamera.js'),
+		import('@babylonjs/core/Lights/hemisphericLight.js'),
+		import('@babylonjs/core/Lights/directionalLight.js'),
+		import('@babylonjs/core/Lights/pointLight.js'),
+		import('@babylonjs/core/Lights/Shadows/shadowGenerator.js'),
+		import('@babylonjs/core/Maths/math.vector.js'),
+		import('@babylonjs/core/Maths/math.color.js'),
+		import('@babylonjs/core/Materials/standardMaterial.js'),
+		import('@babylonjs/core/Materials/PBR/pbrMaterial.js'),
+		import('@babylonjs/core/Materials/shaderMaterial.js'),
+		import('@babylonjs/core/Materials/effect.js'),
+		import('@babylonjs/core/Engines/shaderStore.js'),
+		import('@babylonjs/core/Materials/shaderLanguage.js'),
+		import('@babylonjs/core/Materials/Textures/texture.js'),
+		import('@babylonjs/core/Materials/Textures/cubeTexture.js'),
+		import('@babylonjs/core/Materials/Textures/dynamicTexture.js'),
+		import('@babylonjs/core/Meshes/transformNode.js'),
+		import('@babylonjs/core/Meshes/mesh.js'),
+		import('@babylonjs/core/Meshes/mesh.vertexData.js'),
+		import('@babylonjs/core/Meshes/meshBuilder.js'),
+		import('@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js'),
+		import('@babylonjs/core/Helpers/sceneHelpers.js'),
+		import('@babylonjs/core/Meshes/instancedMesh.js'),
+		import('@babylonjs/core/Meshes/thinInstanceMesh.js'),
+		import('@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js'),
+		import('@babylonjs/core/Culling/ray.js')
+	]);
+
+	return {
+		Engine,
+		WebGPUEngine,
+		Scene,
+		ArcRotateCamera,
+		FreeCamera,
+		HemisphericLight,
+		DirectionalLight,
+		PointLight,
+		ShadowGenerator,
+		Vector3,
+		Color3,
+		Color4,
+		StandardMaterial,
+		PBRMaterial,
+		ShaderMaterial,
+		Effect,
+		ShaderStore,
+		ShaderLanguage,
+		Texture,
+		CubeTexture,
+		DynamicTexture,
+		TransformNode,
+		Mesh,
+		VertexData,
+		MeshBuilder,
+		DefaultRenderingPipeline
+	} as unknown as BabylonRuntimeNamespace;
+}

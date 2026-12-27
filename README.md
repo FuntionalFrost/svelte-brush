@@ -1,19 +1,20 @@
 # svelte-brush (USSG)
 
-**Live Studio & Docs:** https://svelte-brush.pages.dev/ · **Interactive Recipes:** https://svelte-brush.pages.dev/examples · **Live Native Engine Demos (`three` / `pixi.js` / `@babylonjs/core`):** https://svelte-brush.pages.dev/demos
+**Live Studio & Docs:** https://svelte-brush.pages.dev/ · **Interactive Recipes:** https://svelte-brush.pages.dev/examples · **Playground:** https://svelte-brush.pages.dev/playground · **Live Native Engine Demos (`three` / `pixi.js` / `@babylonjs/core`):** https://svelte-brush.pages.dev/demos
 
 **Universal Svelte Scene Graph (USSG)** — a WebGPU-first, renderer-agnostic declarative 2D + 3D graphics library and interactive studio for **Svelte 5** and **SvelteKit 3**, unifying **Babylon.js 9.0+**, **PixiJS v8.23+**, and **Three.js** behind a single pluggable `RenderAdapter` architecture.
 
 ## Why USSG?
 
-- **Renderer-Agnostic Scene Graph**: Write `<Stage>`, `<Group>`, `<Camera>`, `<Light>`, `<Mesh>`, `<InstancedMesh>`, `<Html>`, `<Environment>`, `<PostProcess>`, `<Line>`, `<RigidBody>`, `<Joint>`, `<Text>`, `<Asset>`, `<Compute>`, and `<Inspector>` once—plus `useCamera()` / `stage.flyTo()`—and swap between `babylonAdapter`, `pixiAdapter`, and `threeAdapter`.
+- **Renderer-Agnostic Scene Graph**: Write `<Stage>`, `<Group>`, `<Camera>`, `<Light>`, `<Mesh>` (including `customGeometry` vertex/index buffers), `<InstancedMesh>`, `<Html>`, `<Environment>` (procedural IBL + HDRI), `<PostProcess>` (Babylon `DefaultRenderingPipeline` & Three `UnrealBloomPass`), `<Line>`, `<Grid>`, `<Audio>`, `<RigidBody>`, `<Joint>`, `<Text>`, `<Asset>`, `<Compute>`, and `<Inspector>` once—plus `useCamera()`, `focusNode()`, `flyTo()`, and `useSpring3D()`—and swap between `babylonAdapter`, `pixiAdapter`, and `threeAdapter`.
+- **Zero-Boilerplate Tree-Shaken Loaders & Production Polish**: Import `loadBabylonRuntime()` / `loadThreeRuntime()` directly from `svelte-brush`, scale DPR with `<Stage quality="low" | "medium" | "high" />`, and get automatic `prefers-reduced-motion` + keyboard orbit/zoom/reset (`Arrow*`, `+`/`-`, `R`).
 - **WebGPU-First + Automatic WebGL2 Fallback**: Handles asynchronous `navigator.gpu` / `WebGPUEngine` / `WebGPURenderer` initialization cleanly with reactive `sceneReady` guards, fallback snippets, `<Compute>` GPU-adaptive particle fields, and standalone `GPUComputePipeline` dispatch via `WebGPUComputeRunner`.
 - **Hybrid 2D HUD + 3D World**: Layer PixiJS v8 2D vector HUD panels (`<Layer overlay />`) as a transparent Pass-2 overlay canvas over a 3D Babylon or Three stage (with shared `GPUDevice` context awareness), blocking 3D raycasts automatically behind 2D sprites.
 - **Layer 1 Dynamic Proxies (`<Babylon.*>`, `<Pixi.*>`, `<Three.*>`)**: Solves the Babylon.js constructor scene injection problem automatically via `injectBabylonScene()`, with `bind:ref`, `args`, `nativeProps`, and `oncreate` escape hatches plus real `ShaderMaterial`, `SceneLoader`/`GLTFLoader`, and `raycast` runtime hooks when peered engines are passed to `create*Adapter({ runtime })`.
 - **Runes-Driven RigidBody Physics (`PhysicsWorld`) + Pluggable WASM `PhysicsBackend`**: Built-in 2-substep solver for dynamic/kinematic/fixed rigid bodies, Box/Cylinder/Sphere narrowphase collisions, rotational inertia & Coulomb friction, multi-body `<Joint>` constraints (`distance`, `ball-socket`, `hinge`), Hookean spring tethers, Archimedes wave-tank buoyancy, and `physics.setBackend(...)` for external engines like Rapier or Havok.
 - **Zero-Leak HMR Disposal**: Deterministic `ResourceRegistry` tied to Svelte 5 `$effect` teardown disposes GPU handles without destroying the root canvas across HMR reloads.
 - **SvelteKit-Native Asset Pipeline**: `preloadSceneAssets()`, `createAssetStore()` with live `fetch` + `ReadableStream` byte progress and GLB/HDRI/Spritesheet/WGSL payload inspection, plus `serializeSceneForSSR()` without disabling SSR.
-- **Zero Runtime UI Dependencies**: Self-contained `<Inspector />` overlay (with viewport X/Y/Z axis gizmos, physics play/pause/step, and Scene JSON export) compiled to `dist/` via `@sveltejs/package`, with optional peer dependencies for `@babylonjs/core`, `pixi.js`, `three`, and `@dimforge/rapier3d-compat`.
+- **Zero Runtime UI Dependencies**: Self-contained `<Inspector />` overlay (with viewport X/Y/Z axis gizmos, physics play/pause/step, and Scene JSON export/import round-trip) compiled to `dist/` via `@sveltejs/package`, with optional peer dependencies for `@babylonjs/core`, `pixi.js`, `three`, and `@dimforge/rapier3d-compat`.
 
 ## Architecture
 
@@ -22,7 +23,7 @@
 │  Layer 2: Cross-Engine Semantic Primitives                         │
 │  <Stage>, <Group>, <Layer>, <Camera>, <Light>, <Mesh>,             │
 │  <InstancedMesh>, <Html>, <Environment>, <PostProcess>, <Line>,    │
-│  <RigidBody>, <Joint>, <Text>, <Asset>, <Sprite>, <Compute>,       │
+│  <Grid>, <Audio>, <RigidBody>, <Joint>, <Text>, <Asset>, <Sprite>, │
 │  <Inspector>                                                       │
 └─────────────────────────────────┬──────────────────────────────────┘
                                   │ RenderAdapter

@@ -33,7 +33,7 @@ import {
 	resolveNodeWorldPosition,
 	writeMatrix4ColumnMajor
 } from './core/renderer-engine.js';
-import { StageController } from './core/context.svelte.js';
+import { createSpring3D, StageController } from './core/context.svelte.js';
 import { FrameScheduler } from './core/scheduler.svelte.js';
 import { BOIDS_COMPUTE_WGSL, HOLOGRAM_SHADER } from './core/shader.js';
 import type { CollisionEvent, SceneNodeDescriptor } from './core/types.js';
@@ -2697,5 +2697,135 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 		expect(bloomDisposeSpy).toHaveBeenCalledOnce();
 		expect(composerDisposeSpy).toHaveBeenCalledOnce();
 		bloomAdapter.destroyRoot(root);
+	});
+
+	it('supports createSpring3D, focusNode, importSceneJson, reducedMotion, and <Grid>', async () => {
+		// 1. createSpring3D convergence + snap
+		const spring = createSpring3D([0, 0, 0], { stiffness: 160, damping: 16 });
+		spring.setTarget([2, -1, 4]);
+		for (let i = 0; i < 120; i++) {
+			spring.step(0.016);
+		}
+		expect(spring.value[0]).toBeCloseTo(2, 1);
+		expect(spring.value[1]).toBeCloseTo(-1, 1);
+		expect(spring.value[2]).toBeCloseTo(4, 1);
+		spring.snap([0, 0, 0]);
+		expect(spring.value).toEqual([0, 0, 0]);
+
+		// 2. StageController.focusNode, importSceneJson, and reducedMotion
+		const mockAdapter = createThreeAdapter();
+		const stage = new StageController(mockAdapter);
+		const nodeId = stage.registerNode({
+			type: 'mesh',
+			name: 'TargetCrystal',
+			engine: 'three',
+			parentId: null,
+			props: { position: [2, 1, -1], scale: 1.5, color: '#38bdf8' }
+		});
+		expect(stage.focusNode('TargetCrystal')).toBe(true);
+		expect(stage.focusNode('MissingNode')).toBe(false);
+		stage.stepCameraTransition(1.0);
+		expect(stage.orbit.target).toEqual([2, 1, -1]);
+
+		const exported = stage.exportSceneJson();
+		const parsed = JSON.parse(exported) as {
+			nodes: Array<{ id: string; props: Record<string, unknown> }>;
+		};
+		parsed.nodes[0].props.color = '#f472b6';
+		parsed.nodes[0].props.position = [0, 3, 0];
+		const importRes = stage.importSceneJson(JSON.stringify(parsed));
+		expect(importRes.updated).toBe(1);
+		expect(importRes.errors).toEqual([]);
+		expect(stage.nodes.get(nodeId)?.props.color).toBe('#f472b6');
+		expect(stage.nodes.get(nodeId)?.props.position).toEqual([0, 3, 0]);
+
+		const badRes = stage.importSceneJson('{invalid');
+		expect(badRes.updated).toBe(0);
+		expect(badRes.errors.length).toBeGreaterThan(0);
+
+		stage.cameraConfig.autoOrbit = true;
+		stage.reducedMotion = true;
+		const yawBefore = stage.orbit.yaw;
+		stage.stepCameraTransition(0.5);
+		expect(stage.orbit.yaw).toBe(yawBefore);
+
+		// 3. <Grid> in Three.js and Babylon.js mock runtimes
+		const gridHelperSpy = vi.fn();
+		const tGridAdapter = createThreeAdapter({
+			runtime: {
+				Scene: class {
+					add = vi.fn();
+					remove = vi.fn();
+				},
+				WebGLRenderer: class {
+					setSize = vi.fn();
+					render = vi.fn();
+					dispose = vi.fn();
+				},
+				PerspectiveCamera: class {
+					position = { set: vi.fn() };
+					lookAt = vi.fn();
+				},
+				GridHelper: class {
+					position = { set: vi.fn() };
+					dispose = vi.fn();
+					constructor(size?: number, divs?: number) {
+						gridHelperSpy(size, divs);
+					}
+				}
+			}
+		});
+		const tRoot = await tGridAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		tGridAdapter.createNode(tRoot, {
+			id: 'g-1',
+			type: 'grid',
+			name: 'RefGrid',
+			engine: 'three',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { gridSize: 10, gridDivisions: 10, position: [0, -1, 0] }
+		});
+		expect(gridHelperSpy).toHaveBeenCalledWith(10, 10);
+		tGridAdapter.destroyRoot(tRoot);
+
+		let lineSystemCalls = 0;
+		const bGridAdapter = createBabylonAdapter({
+			runtime: {
+				Engine: class {
+					dispose = vi.fn();
+				},
+				Scene: class {
+					render = vi.fn();
+					dispose = vi.fn();
+				},
+				Vector3: class {
+					constructor(
+						public x: number,
+						public y: number,
+						public z: number
+					) {}
+				},
+				MeshBuilder: {
+					CreateLineSystem() {
+						lineSystemCalls += 1;
+						return { dispose: vi.fn() };
+					}
+				}
+			}
+		});
+		const bRoot = await bGridAdapter.createRoot(createMockCanvas(), { backend: 'webgl2' });
+		bGridAdapter.createNode(bRoot, {
+			id: 'g-2',
+			type: 'grid',
+			name: 'BabylonGrid',
+			engine: 'babylon',
+			parentId: null,
+			resourceCount: 1,
+			createdAt: 0,
+			props: { gridSize: 8, gridDivisions: 4 }
+		});
+		expect(lineSystemCalls).toBe(1);
+		bGridAdapter.destroyRoot(bRoot);
 	});
 });

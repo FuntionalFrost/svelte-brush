@@ -983,6 +983,44 @@ export function renderUnifiedScene(
 			ctx.restore();
 		}
 
+		// 3D Ground Reference Grids (<Grid>)
+		for (const n of allNodes) {
+			if (n.type !== 'grid' || n.props.visible === false) continue;
+			const size = n.props.gridSize ?? 12;
+			const divs = Math.max(2, Math.min(24, n.props.gridDivisions ?? 12));
+			const half = size * 0.5;
+			const step = size / divs;
+			const [gx, gy, gz] = n.props.position ?? [0, -1.25, 0];
+			ctx.save();
+			ctx.lineWidth = 1;
+			ctx.globalAlpha = n.props.opacity ?? 0.45;
+			for (let i = 0; i <= divs; i++) {
+				const offset = -half + i * step;
+				const isCenter = Math.abs(offset) < 1e-4;
+				ctx.strokeStyle = isCenter
+					? (n.props.gridAccentColor ?? '#38bdf8')
+					: (n.props.color ?? '#334155');
+				const a1 = projectToScreen([gx - half, gy, gz + offset], orbit, width, height, cameraFov);
+				const b1 = projectToScreen([gx + half, gy, gz + offset], orbit, width, height, cameraFov);
+				if (a1 && b1) {
+					ctx.beginPath();
+					ctx.moveTo(a1.x, a1.y);
+					ctx.lineTo(b1.x, b1.y);
+					ctx.stroke();
+				}
+				const a2 = projectToScreen([gx + offset, gy, gz - half], orbit, width, height, cameraFov);
+				const b2 = projectToScreen([gx + offset, gy, gz + half], orbit, width, height, cameraFov);
+				if (a2 && b2) {
+					ctx.beginPath();
+					ctx.moveTo(a2.x, a2.y);
+					ctx.lineTo(b2.x, b2.y);
+					ctx.stroke();
+				}
+			}
+			ctx.restore();
+			drawCalls += 1;
+		}
+
 		// 3D Polylines (<Line>)
 		for (const n of allNodes) {
 			if (n.type !== 'line' || n.props.visible === false || !n.props.points?.length) continue;

@@ -68,6 +68,15 @@ export interface ThreeRuntimeNamespace {
 	RepeatWrapping?: number;
 	Line?: new (geometry: unknown, material: unknown) => object;
 	LineBasicMaterial?: new (opts: Record<string, unknown>) => ThreeMaterialLike;
+	GridHelper?: new (
+		size?: number,
+		divisions?: number,
+		color1?: string | number,
+		color2?: string | number
+	) => {
+		position?: { set?: (x: number, y: number, z: number) => void };
+		dispose?: () => void;
+	};
 	ACESFilmicToneMapping?: number;
 	NeutralToneMapping?: number;
 	NoToneMapping?: number;
@@ -650,6 +659,24 @@ const scene = new THREE.Scene();`,
 								}
 								createdEnv.dispose();
 							}
+						}
+					};
+				}
+
+				if (descriptor.type === 'grid' && rt.GridHelper) {
+					const grid = new rt.GridHelper(
+						descriptor.props.gridSize ?? 12,
+						descriptor.props.gridDivisions ?? 12,
+						descriptor.props.gridAccentColor ?? '#38bdf8',
+						descriptor.props.color ?? '#334155'
+					);
+					applyThreeTransform(grid, descriptor.props);
+					scene.add(grid);
+					return {
+						...grid,
+						dispose: () => {
+							scene.remove?.(grid);
+							grid.dispose?.();
 						}
 					};
 				}
@@ -1290,6 +1317,57 @@ const scene = new THREE.Scene();`,
 }
 
 export const threeAdapter = createThreeAdapter();
+
+/**
+ * Dynamically imports `three` plus optional `GLTFLoader` and `EffectComposer`/`UnrealBloomPass`
+ * for zero-boilerplate tree-shaken setup.
+ */
+export async function loadThreeRuntime(options?: {
+	gltf?: boolean;
+	bloom?: boolean;
+}): Promise<ThreeRuntimeNamespace> {
+	const includeGltf = options?.gltf ?? true;
+	const includeBloom = options?.bloom ?? true;
+
+	const threeCore = await import('three');
+	const runtime: ThreeRuntimeNamespace = {
+		...(threeCore as unknown as ThreeRuntimeNamespace)
+	};
+
+	const extras: Promise<void>[] = [];
+	if (includeGltf) {
+		extras.push(
+			// @ts-expect-error three/examples/jsm lacks bundled .d.ts without @types/three
+			import('three/examples/jsm/loaders/GLTFLoader.js').then((mod) => {
+				runtime.GLTFLoader = mod.GLTFLoader as unknown as ThreeRuntimeNamespace['GLTFLoader'];
+			})
+		);
+	}
+	if (includeBloom) {
+		extras.push(
+			Promise.all([
+				// @ts-expect-error three/examples/jsm lacks bundled .d.ts without @types/three
+				import('three/examples/jsm/postprocessing/EffectComposer.js'),
+				// @ts-expect-error three/examples/jsm lacks bundled .d.ts without @types/three
+				import('three/examples/jsm/postprocessing/RenderPass.js'),
+				// @ts-expect-error three/examples/jsm lacks bundled .d.ts without @types/three
+				import('three/examples/jsm/postprocessing/UnrealBloomPass.js')
+			]).then(([composerMod, renderPassMod, bloomPassMod]) => {
+				runtime.EffectComposer =
+					composerMod.EffectComposer as unknown as ThreeRuntimeNamespace['EffectComposer'];
+				runtime.RenderPass =
+					renderPassMod.RenderPass as unknown as ThreeRuntimeNamespace['RenderPass'];
+				runtime.UnrealBloomPass =
+					bloomPassMod.UnrealBloomPass as unknown as ThreeRuntimeNamespace['UnrealBloomPass'];
+			})
+		);
+	}
+
+	if (extras.length > 0) {
+		await Promise.all(extras);
+	}
+	return runtime;
+}
 
 /**
  * Layer 1 Dynamic Proxy for Three.js (`<Three.Mesh />`, `<Three.Group />`, etc.).

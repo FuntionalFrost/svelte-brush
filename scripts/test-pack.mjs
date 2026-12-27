@@ -28,20 +28,22 @@ try {
 	const extractedPkgDir = resolve(packDir, 'package');
 	const requiredFiles = [
 		'package.json',
-		'dist/index.js',
-		'dist/index.d.ts',
-		'dist/core/index.js',
-		'dist/adapters/babylon.js',
-		'dist/adapters/pixi.js',
-		'dist/adapters/three.js',
-		'dist/kit/index.svelte.js',
-		'dist/rapier/index.js',
-		'dist/rapier/index.d.ts',
-		'dist/components/InstancedMesh.svelte',
-		'dist/components/Html.svelte',
-		'dist/components/Environment.svelte',
-		'dist/components/PostProcess.svelte',
-		'dist/components/Line.svelte'
+		'dist/src/index.js',
+		'dist/types/index.d.ts',
+		'dist/src/core/index.js',
+		'dist/src/adapters/babylon.js',
+		'dist/src/adapters/pixi.js',
+		'dist/src/adapters/three.js',
+		'dist/src/kit/index.svelte.js',
+		'dist/src/rapier/index.js',
+		'dist/types/rapier/index.d.ts',
+		'dist/src/components/InstancedMesh.svelte',
+		'dist/src/components/Html.svelte',
+		'dist/src/components/Environment.svelte',
+		'dist/src/components/PostProcess.svelte',
+		'dist/src/components/Line.svelte',
+		'dist/src/components/Grid.svelte',
+		'dist/src/components/Audio.svelte'
 	];
 
 	for (const rel of requiredFiles) {
@@ -51,9 +53,9 @@ try {
 		}
 	}
 
-	await import(pathToFileURL(resolve(extractedPkgDir, 'dist/core/shader.js')).href);
-	await import(pathToFileURL(resolve(extractedPkgDir, 'dist/kit/index.svelte.js')).href);
-	await import(pathToFileURL(resolve(extractedPkgDir, 'dist/rapier/index.js')).href);
+	await import(pathToFileURL(resolve(extractedPkgDir, 'dist/src/core/shader.js')).href);
+	await import(pathToFileURL(resolve(extractedPkgDir, 'dist/src/kit/index.svelte.js')).href);
+	await import(pathToFileURL(resolve(extractedPkgDir, 'dist/src/rapier/index.js')).href);
 
 	console.log(`test:pack verified ${requiredFiles.length} packed entries and ESM entrypoints.`);
 } finally {

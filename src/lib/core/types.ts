@@ -5,6 +5,7 @@
 export type BackendPreference = 'auto' | 'webgpu' | 'webgl2';
 export type ResolvedBackend = 'webgpu' | 'webgl2';
 export type EngineId = 'babylon' | 'pixi' | 'three';
+export type StageQuality = 'low' | 'medium' | 'high';
 
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
@@ -148,6 +149,8 @@ export type SceneNodeKind =
 	| 'environment'
 	| 'postprocess'
 	| 'line'
+	| 'grid'
+	| 'audio'
 	| 'proxy';
 
 export interface InstanceTransform {
@@ -223,11 +226,14 @@ export interface SceneNodeProps {
 	vignette?: boolean;
 	fxaa?: boolean;
 
-	// 3D Line / Polyline
+	// 3D Line / Polyline & Grid
 	points?: Vec3[];
 	lineWidth?: number;
 	closed?: boolean;
 	dashed?: boolean;
+	gridSize?: number;
+	gridDivisions?: number;
+	gridAccentColor?: string;
 
 	// 2D Sprite / HUD Layer
 	size?: Vec2;

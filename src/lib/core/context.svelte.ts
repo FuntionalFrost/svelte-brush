@@ -19,7 +19,7 @@ import type {
 	USSGPointerEvent,
 	Vec3
 } from './types.js';
-import type { OrbitState } from './renderer-engine.js';
+import { resolveNodeWorldPosition, type OrbitState } from './renderer-engine.js';
 
 export interface ParentNodeContext {
 	getParentId: () => string | null;
@@ -99,6 +99,7 @@ export class StageController {
 		autoOrbitSpeed: 0.25,
 		panLimit: 4.5
 	});
+	reducedMotion = $state(false);
 	private flyToAnim: {
 		elapsed: number;
 		duration: number;
@@ -164,9 +165,101 @@ export class StageController {
 			}
 			return;
 		}
-		if (this.cameraConfig.autoOrbit) {
+		if (this.cameraConfig.autoOrbit && !this.reducedMotion) {
 			this.orbit.yaw += dt * this.cameraConfig.autoOrbitSpeed;
 		}
+	}
+
+	/**
+	 * Smoothly frames a scene node by ID or name using its world position and scale.
+	 */
+	focusNode(
+		idOrName: string,
+		options?: { distanceMultiplier?: number; pitch?: number; yaw?: number; durationMs?: number }
+	): boolean {
+		const lower = idOrName.toLowerCase();
+		const node =
+			this.nodes.get(idOrName) ??
+			Array.from(this.nodes.values()).find((n) => n.name === idOrName) ??
+			Array.from(this.nodes.values()).find((n) => n.name.toLowerCase() === lower);
+		if (!node) return false;
+
+		const worldPos = resolveNodeWorldPosition(node, this.nodes, 0);
+		const sc = node.props.scale;
+		const maxScale =
+			typeof sc === 'number' ? sc : Array.isArray(sc) ? Math.max(sc[0], sc[1], sc[2]) : 1;
+		const distance = Math.max(3.2, maxScale * (options?.distanceMultiplier ?? 3.6));
+		this.flyTo({
+			target: worldPos,
+			distance,
+			pitch: options?.pitch ?? 0.35,
+			yaw: options?.yaw,
+			durationMs: options?.durationMs
+		});
+		return true;
+	}
+
+	/**
+	 * Restores serializable node transforms/materials from a Scene JSON payload produced by `exportSceneJson()`.
+	 */
+	importSceneJson(json: string): { updated: number; errors: string[] } {
+		const errors: string[] = [];
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(json);
+		} catch (err) {
+			return { updated: 0, errors: [err instanceof Error ? err.message : 'Invalid JSON'] };
+		}
+
+		const list = (parsed as { nodes?: unknown[] })?.nodes;
+		if (!Array.isArray(list)) {
+			return { updated: 0, errors: ['Expected JSON object with a "nodes" array.'] };
+		}
+
+		let updated = 0;
+		for (const item of list) {
+			if (!item || typeof item !== 'object') continue;
+			const rec = item as { id?: string; name?: string; props?: Record<string, unknown> };
+			const node =
+				(rec.id ? this.nodes.get(rec.id) : undefined) ??
+				(rec.name ? Array.from(this.nodes.values()).find((n) => n.name === rec.name) : undefined);
+			if (!node) {
+				if (rec.name || rec.id) {
+					errors.push(`Node not found: ${rec.name ?? rec.id}`);
+				}
+				continue;
+			}
+			const p = rec.props;
+			if (!p || typeof p !== 'object') continue;
+
+			const patch: Partial<SceneNodeProps> = {};
+			if (Array.isArray(p.position) && p.position.length === 3) {
+				patch.position = [Number(p.position[0]), Number(p.position[1]), Number(p.position[2])];
+			}
+			if (Array.isArray(p.rotation) && p.rotation.length === 3) {
+				patch.rotation = [Number(p.rotation[0]), Number(p.rotation[1]), Number(p.rotation[2])];
+			}
+			if (typeof p.scale === 'number') {
+				patch.scale = p.scale;
+			} else if (Array.isArray(p.scale) && p.scale.length === 3) {
+				patch.scale = [Number(p.scale[0]), Number(p.scale[1]), Number(p.scale[2])];
+			}
+			if (typeof p.color === 'string') patch.color = p.color;
+			if (typeof p.visible === 'boolean') patch.visible = p.visible;
+			if (typeof p.opacity === 'number') patch.opacity = p.opacity;
+			if (typeof p.wireframe === 'boolean') patch.wireframe = p.wireframe;
+			if (typeof p.metalness === 'number') patch.metalness = p.metalness;
+			if (typeof p.roughness === 'number') patch.roughness = p.roughness;
+			if (typeof p.autoRotate === 'boolean') patch.autoRotate = p.autoRotate;
+			if (typeof p.rotationSpeed === 'number') patch.rotationSpeed = p.rotationSpeed;
+
+			if (Object.keys(patch).length > 0) {
+				this.updateNodeProps(node.id, patch);
+				updated += 1;
+			}
+		}
+
+		return { updated, errors };
 	}
 
 	exportSceneJson(): string {
@@ -537,6 +630,10 @@ export function useCamera() {
 			return stage.orbit;
 		},
 		flyTo: (options: CameraFlyToOptions) => stage.flyTo(options),
+		focusNode: (
+			idOrName: string,
+			options?: { distanceMultiplier?: number; pitch?: number; yaw?: number; durationMs?: number }
+		) => stage.focusNode(idOrName, options),
 		setTarget: (target: Vec3) => {
 			stage.orbit = { ...stage.orbit, target: [...target] as Vec3 };
 		},
@@ -601,6 +698,68 @@ export function useSpring(
 	}, -100);
 
 	return springState;
+}
+
+/**
+ * Standalone 3D spring integrator (`Vec3`) with `step(dt)`, `setTarget()`, and `snap()`.
+ */
+export function createSpring3D(
+	initial: Vec3 = [0, 0, 0],
+	options: { stiffness?: number; damping?: number } = {}
+) {
+	const stiffness = options.stiffness ?? 120;
+	const damping = options.damping ?? 14;
+	const current: Vec3 = [...initial];
+	const target: Vec3 = [...initial];
+	const velocity: Vec3 = [0, 0, 0];
+
+	return {
+		get value(): Vec3 {
+			return [current[0], current[1], current[2]];
+		},
+		get target(): Vec3 {
+			return [target[0], target[1], target[2]];
+		},
+		setTarget(next: Vec3) {
+			target[0] = next[0];
+			target[1] = next[1];
+			target[2] = next[2];
+		},
+		snap(next: Vec3) {
+			current[0] = target[0] = next[0];
+			current[1] = target[1] = next[1];
+			current[2] = target[2] = next[2];
+			velocity[0] = velocity[1] = velocity[2] = 0;
+		},
+		step(dt: number) {
+			const clampedDt = Math.min(0.05, Math.max(0, dt));
+			const damp = Math.max(0, 1 - damping * clampedDt);
+			for (let i = 0; i < 3; i++) {
+				const force = (target[i] - current[i]) * stiffness;
+				velocity[i] = (velocity[i] + force * clampedDt) * damp;
+				current[i] += velocity[i] * clampedDt;
+			}
+		}
+	};
+}
+
+/**
+ * Frame-accurate 3D vector spring rune updated inside the unified scheduler at priority -100.
+ */
+export function useSpring3D(
+	target: () => Vec3,
+	options: { stiffness?: number; damping?: number; initial?: Vec3 } = {}
+) {
+	const spring = createSpring3D(options.initial ?? target(), options);
+	const state = $state<{ value: Vec3 }>({ value: spring.value });
+
+	useTick((dt) => {
+		spring.setTarget(target());
+		spring.step(dt);
+		state.value = spring.value;
+	}, -100);
+
+	return state;
 }
 
 /**

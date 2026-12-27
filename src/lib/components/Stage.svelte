@@ -5,6 +5,7 @@
 		PhysicsWorldConfig,
 		RenderAdapter,
 		ResolvedBackend,
+		StageQuality,
 		USSGPointerEvent
 	} from '../core/types.js';
 
@@ -12,6 +13,8 @@
 		adapter: RenderAdapter;
 		stage?: StageController | null;
 		backend?: BackendPreference;
+		quality?: StageQuality;
+		respectReducedMotion?: boolean;
 		forceFallback?: boolean;
 		sharedDevice?: boolean;
 		interactiveOrbit?: boolean;
@@ -43,6 +46,8 @@
 		adapter,
 		stage = $bindable<StageController | null>(null),
 		backend = 'auto',
+		quality = 'high',
+		respectReducedMotion = true,
 		forceFallback = false,
 		sharedDevice = true,
 		interactiveOrbit = true,
@@ -79,7 +84,7 @@
 		prevMidX: number;
 		prevMidY: number;
 	} | null = null;
-	let dragState: {
+	let dragState = $state<{
 		active: boolean;
 		mode: 'orbit' | 'pan' | 'node';
 		moved: boolean;
@@ -95,7 +100,7 @@
 			hit: RaycastHit;
 			blocked3D: boolean;
 		};
-	} | null = null;
+	} | null>(null);
 
 	// Initialize adapter asynchronously whenever canvas, adapter, or backend preference changes
 	// while keeping the underlying <canvas> element alive across HMR and adapter swaps.
@@ -120,15 +125,46 @@
 		};
 	});
 
-	// ResizeObserver for crisp HiDPI rendering
+	// Respect OS prefers-reduced-motion for auto-orbit / ambient motion
+	$effect(() => {
+		if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+		if (!respectReducedMotion) {
+			controller.reducedMotion = false;
+			return;
+		}
+		const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const sync = () => {
+			controller.reducedMotion = mql.matches;
+		};
+		sync();
+		mql.addEventListener?.('change', sync);
+		return () => mql.removeEventListener?.('change', sync);
+	});
+
+	// Keyboard orbit/zoom/reset ergonomics on the Stage container
+	$effect(() => {
+		const target = containerEl;
+		if (!target) return;
+		if (interactiveOrbit) {
+			target.tabIndex = 0;
+			target.addEventListener('keydown', handleKeyDown);
+			return () => {
+				target.removeEventListener('keydown', handleKeyDown);
+			};
+		}
+		target.removeAttribute('tabindex');
+	});
+
+	// ResizeObserver for crisp HiDPI rendering (capped by quality preset)
 	$effect(() => {
 		const container = containerEl;
 		if (!container || typeof ResizeObserver === 'undefined') return;
+		const maxDpr = quality === 'low' ? 1 : quality === 'medium' ? 1.5 : 2;
 
 		const ro = new ResizeObserver((entries) => {
 			const entry = entries[0];
 			if (!entry || !controller.rootHandle) return;
-			const dpr = Math.min(2, window.devicePixelRatio || 1);
+			const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
 			const w = Math.max(280, Math.round(entry.contentRect.width));
 			const h = Math.max(220, Math.round(entry.contentRect.height));
 			controller.adapter.resize(controller.rootHandle, w, h, dpr);
@@ -640,19 +676,65 @@
 			)
 		);
 	}
+
+	function handleKeyDown(event: KeyboardEvent) {
+		if (!interactiveOrbit) return;
+		const target = event.target as HTMLElement | null;
+		if (
+			target &&
+			(target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+		) {
+			return;
+		}
+		if (event.key === 'ArrowLeft') {
+			event.preventDefault();
+			controller.orbit.yaw -= 0.12;
+		} else if (event.key === 'ArrowRight') {
+			event.preventDefault();
+			controller.orbit.yaw += 0.12;
+		} else if (event.key === 'ArrowUp') {
+			event.preventDefault();
+			controller.orbit.pitch = Math.min(1.25, controller.orbit.pitch + 0.08);
+		} else if (event.key === 'ArrowDown') {
+			event.preventDefault();
+			controller.orbit.pitch = Math.max(-1.15, controller.orbit.pitch - 0.08);
+		} else if (event.key === '+' || event.key === '=') {
+			event.preventDefault();
+			controller.orbit.distance = Math.max(
+				controller.cameraConfig.minDistance,
+				controller.orbit.distance - 0.5
+			);
+		} else if (event.key === '-') {
+			event.preventDefault();
+			controller.orbit.distance = Math.min(
+				controller.cameraConfig.maxDistance,
+				controller.orbit.distance + 0.5
+			);
+		} else if (event.key === 'r' || event.key === 'R') {
+			controller.flyTo({ yaw: 0.55, pitch: 0.34, distance: 6.4, target: [0, 0, 0] });
+		}
+	}
 </script>
 
 <div
 	bind:this={containerEl}
-	class="relative w-full overflow-hidden rounded-2xl border border-neutral-200/80 shadow-lg dark:border-neutral-800 {className}"
+	role="region"
+	aria-label={interactiveOrbit
+		? 'Interactive 3D/2D Stage (Arrow keys to orbit, +/- to zoom, R to reset)'
+		: '3D/2D Stage'}
+	class="relative w-full overflow-hidden rounded-2xl border border-neutral-200/80 shadow-lg focus:ring-2 focus:ring-primary-500/50 focus:outline-none dark:border-neutral-800 {className}"
 	style="height: {height}px; content-visibility: auto; contain-intrinsic-size: auto none auto {height}px; background: {background};"
 >
 	{#key adapter}
 		<canvas
 			bind:this={canvasEl}
-			class="block h-full w-full touch-none select-none {controller.hoveredNodeId
-				? 'cursor-pointer'
-				: 'cursor-grab active:cursor-grabbing'}"
+			class="block h-full w-full touch-none select-none {dragState?.active
+				? 'cursor-grabbing'
+				: controller.hoveredNodeId
+					? 'cursor-pointer'
+					: interactiveOrbit
+						? 'cursor-grab'
+						: 'cursor-default'}"
 			aria-label="Universal Svelte Scene Graph interactive canvas"
 			onpointerdown={handlePointerDown}
 			onpointermove={handlePointerMove}
