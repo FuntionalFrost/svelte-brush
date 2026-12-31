@@ -279,7 +279,7 @@
 		</div>
 
 		<!-- Selected Node Live Props -->
-		<div class="flex-1 space-y-2 overflow-y-auto p-2.5">
+		<div class="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
 			{#if selectedNode}
 				<div class="flex items-center justify-between">
 					<div class="min-w-0">
@@ -528,21 +528,21 @@
 			<div class="grid grid-cols-3 gap-1.5">
 				<button
 					type="button"
-					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/12"
+					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium whitespace-nowrap text-neutral-200 transition-colors hover:bg-white/12"
 					onclick={() => (gizmos = !gizmos)}
 				>
-					Gizmos: {gizmos ? 'ON' : 'OFF'}
+					Gizmos {gizmos ? 'ON' : 'OFF'}
 				</button>
 				<button
 					type="button"
-					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/12"
+					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium whitespace-nowrap text-neutral-200 transition-colors hover:bg-white/12"
 					onclick={copySceneJson}
 				>
-					{copiedJson ? 'Copied' : 'Export JSON'}
+					{copiedJson ? 'Copied!' : 'Export'}
 				</button>
 				<button
 					type="button"
-					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/12"
+					class="flex items-center justify-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium whitespace-nowrap text-neutral-200 transition-colors hover:bg-white/12"
 					onclick={() => {
 						if (!importOpen && !importJsonText) {
 							importJsonText = stage.exportSceneJson();
@@ -550,7 +550,7 @@
 						importOpen = !importOpen;
 					}}
 				>
-					Import JSON
+					Import
 				</button>
 			</div>
 			{#if importOpen}

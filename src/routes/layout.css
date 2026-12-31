@@ -64,6 +64,10 @@
 	h3 {
 		font-family: var(--font-display);
 	}
+
+	select {
+		appearance: none;
+	}
 }
 
 @utility studio-grid-bg {

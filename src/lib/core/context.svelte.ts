@@ -229,8 +229,21 @@ export class StageController {
 				}
 				continue;
 			}
+			let nodeChanged = false;
+			if (
+				rec.id &&
+				typeof rec.name === 'string' &&
+				rec.name.trim() &&
+				rec.name.trim() !== node.name
+			) {
+				this.nodes.set(node.id, { ...node, name: rec.name.trim() });
+				nodeChanged = true;
+			}
 			const p = rec.props;
-			if (!p || typeof p !== 'object') continue;
+			if (!p || typeof p !== 'object') {
+				if (nodeChanged) updated += 1;
+				continue;
+			}
 
 			const patch: Partial<SceneNodeProps> = {};
 			if (Array.isArray(p.position) && p.position.length === 3) {
@@ -255,6 +268,9 @@ export class StageController {
 
 			if (Object.keys(patch).length > 0) {
 				this.updateNodeProps(node.id, patch);
+				nodeChanged = true;
+			}
+			if (nodeChanged) {
 				updated += 1;
 			}
 		}

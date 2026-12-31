@@ -703,10 +703,12 @@ ${closeScriptTag}
 				onnodeclick={handleStageNodeClick}
 			>
 				{#snippet fallback({ reason })}
-					<Callout type="warning" title="WebGL2 Fallback Snippet Active" class="my-0 shadow-xl">
-						{reason}. <code>&lt;Compute&gt;</code> automatically scaled particle workgroups while keeping
-						all scene nodes mounted.
-					</Callout>
+					{#if forceFallback || !(liveGpuMode && activeEngine !== 'babylon')}
+						<Callout type="warning" title="WebGL2 Fallback Snippet Active" class="my-0 shadow-xl">
+							{reason}. <code>&lt;Compute&gt;</code> automatically scaled particle workgroups while keeping
+							all scene nodes mounted.
+						</Callout>
+					{/if}
 				{/snippet}
 
 				<Camera type="orbit" fov={48} position={[0, 2.2, 6.4]} />

@@ -29,23 +29,23 @@
 >
 	<Container size="2xl">
 		<div class="flex h-16 items-center justify-between gap-4">
-			<div class="flex items-center gap-6">
+			<div class="flex min-w-0 items-center gap-4 xl:gap-6">
 				<a
 					href={resolve('/')}
-					class="group flex items-center gap-2 transition-opacity hover:opacity-90"
+					class="group flex shrink-0 items-center gap-2 whitespace-nowrap transition-opacity hover:opacity-90"
 				>
 					<BrandLogo size="sm" showText />
 				</a>
 
-				<div class="hidden items-center gap-2 sm:flex">
+				<div class="hidden shrink-0 items-center gap-2 sm:flex">
 					<Badge size="xs" variant="soft" color="primary">v{siteConfig.version}</Badge>
 				</div>
 
-				<nav aria-label="Primary navigation" class="hidden items-center gap-1 lg:flex">
+				<nav aria-label="Primary navigation" class="hidden items-center gap-0.5 xl:flex">
 					{#each siteConfig.nav ?? [] as item (item.href)}
 						<Link
 							href={item.href}
-							class="rounded-md px-2.5 py-1.5 text-sm font-medium"
+							class="rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap 2xl:px-2.5 2xl:text-sm"
 							inactiveClass="text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-900 dark:hover:text-white"
 							activeClass="text-primary-600 dark:text-primary-400 font-semibold"
 						>
@@ -132,7 +132,7 @@
 					onclick={() => (mobileOpen = !mobileOpen)}
 					aria-label="Toggle navigation menu"
 					aria-expanded={mobileOpen}
-					class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200/80 text-neutral-700 lg:hidden dark:border-neutral-800 dark:text-neutral-200"
+					class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200/80 text-neutral-700 xl:hidden dark:border-neutral-800 dark:text-neutral-200"
 				>
 					<Icon name={mobileOpen ? 'cross' : 'bars-3'} size="sm" />
 				</button>
@@ -142,7 +142,7 @@
 		{#if mobileOpen}
 			<nav
 				aria-label="Mobile navigation"
-				class="border-t border-neutral-200/70 py-3 lg:hidden dark:border-neutral-800/70"
+				class="border-t border-neutral-200/70 py-3 xl:hidden dark:border-neutral-800/70"
 			>
 				<div class="flex flex-col gap-1">
 					{#each siteConfig.nav ?? [] as item (item.href)}

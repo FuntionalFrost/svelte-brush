@@ -2729,13 +2729,15 @@ describe('Deeper Native Engine Parity (Babylon / Pixi / Three)', () => {
 
 		const exported = stage.exportSceneJson();
 		const parsed = JSON.parse(exported) as {
-			nodes: Array<{ id: string; props: Record<string, unknown> }>;
+			nodes: Array<{ id: string; name: string; props: Record<string, unknown> }>;
 		};
+		parsed.nodes[0].name = 'RenamedCrystal';
 		parsed.nodes[0].props.color = '#f472b6';
 		parsed.nodes[0].props.position = [0, 3, 0];
 		const importRes = stage.importSceneJson(JSON.stringify(parsed));
 		expect(importRes.updated).toBe(1);
 		expect(importRes.errors).toEqual([]);
+		expect(stage.nodes.get(nodeId)?.name).toBe('RenamedCrystal');
 		expect(stage.nodes.get(nodeId)?.props.color).toBe('#f472b6');
 		expect(stage.nodes.get(nodeId)?.props.position).toEqual([0, 3, 0]);
 
